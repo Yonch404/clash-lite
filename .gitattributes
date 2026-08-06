@@ -1,3 +1,5 @@
+* text=auto eol=lf
+
 *.sh text eol=lf
 build/linux/postinst text eol=lf
 build/linux/postuninst text eol=lf
