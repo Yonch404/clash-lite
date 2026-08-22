@@ -5,6 +5,8 @@ import { pacPort, startPacServer, stopPacServer } from '../resolve/server'
 import { proxyLogger } from '../utils/logger'
 
 let triggerSysProxyTimer: NodeJS.Timeout | null = null
+let triggerSysProxyQueue: Promise<void> = Promise.resolve()
+let triggerSysProxySequence = 0
 
 const defaultBypass: string[] = (() => {
   switch (process.platform) {
@@ -51,18 +53,38 @@ const defaultBypass: string[] = (() => {
 })()
 
 export async function triggerSysProxy(enable: boolean): Promise<void> {
-  const canEnable = enable && (await hasUsableCurrentProfile())
-  if (net.isOnline()) {
-    if (canEnable) {
-      await disableSysProxy()
-      await enableSysProxy()
-    } else {
-      await disableSysProxy()
-    }
-  } else {
-    if (triggerSysProxyTimer) clearTimeout(triggerSysProxyTimer)
-    triggerSysProxyTimer = setTimeout(() => triggerSysProxy(enable), 5000)
+  const sequence = ++triggerSysProxySequence
+
+  if (triggerSysProxyTimer) {
+    clearTimeout(triggerSysProxyTimer)
+    triggerSysProxyTimer = null
   }
+
+  const operation = triggerSysProxyQueue.then(async () => {
+    const canEnable = enable && (await hasUsableCurrentProfile())
+
+    if (net.isOnline()) {
+      if (canEnable) {
+        await disableSysProxy()
+        await enableSysProxy()
+      } else {
+        await disableSysProxy()
+      }
+      return
+    }
+
+    if (sequence !== triggerSysProxySequence) return
+    triggerSysProxyTimer = setTimeout(() => {
+      triggerSysProxyTimer = null
+      if (sequence !== triggerSysProxySequence) return
+      void triggerSysProxy(enable).catch((error) => {
+        void proxyLogger.error('Failed to retry system proxy', error)
+      })
+    }, 5000)
+  })
+
+  triggerSysProxyQueue = operation.catch(() => {})
+  return operation
 }
 
 async function enableSysProxy(): Promise<void> {
