@@ -5,6 +5,9 @@ const MB = 1024 * 1024
 const DEFAULT_MAX_LOG_FILE_SIZE_MB = 10
 const MIN_MAX_LOG_FILE_SIZE_MB = 1
 const TRUNCATE_MARKER = Buffer.from('\n[LOG] File truncated because size limit reached.\n')
+const COMPACTION_RETAIN_RATIO = 0.5
+
+type LogFilePath = string | (() => string)
 
 interface LogFileState {
   queue: Promise<void>
@@ -105,7 +108,8 @@ async function appendToFileWithLimitInternal(
     return
   }
 
-  const keepBytes = Math.max(0, maxBytes - data.length - TRUNCATE_MARKER.length)
+  const retainBudget = Math.floor(maxBytes * COMPACTION_RETAIN_RATIO)
+  const keepBytes = Math.max(0, retainBudget - data.length - TRUNCATE_MARKER.length)
   const tail = await readTail(filePath, keepBytes)
   let rewritten = Buffer.concat([tail, TRUNCATE_MARKER, data])
 
@@ -135,12 +139,12 @@ export async function appendToFileWithLimit(
 }
 
 class CappedLogWritable extends Writable {
-  private readonly filePath: string
+  private readonly resolvePath: () => string
   private readonly maxBytes: number
 
-  constructor(filePath: string, maxBytes: number) {
+  constructor(filePath: LogFilePath, maxBytes: number) {
     super()
-    this.filePath = filePath
+    this.resolvePath = typeof filePath === 'function' ? filePath : (): string => filePath
     this.maxBytes = maxBytes
   }
 
@@ -150,7 +154,7 @@ class CappedLogWritable extends Writable {
     callback: (error?: Error | null) => void
   ): void {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding)
-    appendToFileWithLimit(this.filePath, buffer, this.maxBytes).then(
+    appendToFileWithLimit(this.resolvePath(), buffer, this.maxBytes).then(
       () => callback(),
       (error) => callback(error as Error)
     )
@@ -158,7 +162,7 @@ class CappedLogWritable extends Writable {
 }
 
 export function createCappedLogWritableStream(
-  filePath: string,
+  filePath: LogFilePath,
   maxBytes = getGlobalMaxLogFileSizeBytes()
 ): Writable {
   return new CappedLogWritable(filePath, maxBytes)
