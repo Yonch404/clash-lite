@@ -3,13 +3,22 @@ import React, { useMemo, useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
-  onProxyDelay: (group: string, proxy: string, url?: string) => Promise<IMihomoDelay>
+  onProxyDelay: (
+    group: string,
+    proxy: string,
+    url?: string,
+    provider?: string
+  ) => Promise<IMihomoDelay>
   proxyDisplayMode: 'simple' | 'full'
   proxy: IMihomoProxy | IMihomoGroup
   group: Pick<IMihomoGroup, 'name' | 'testUrl'>
   onSelect: (group: string, proxy: string) => void
   selected: boolean
   isDelayTesting?: boolean
+}
+
+function getProviderName(proxy: IMihomoProxy | IMihomoGroup): string | undefined {
+  return 'provider-name' in proxy ? proxy['provider-name'] : undefined
 }
 
 function delayColor(delay: number): 'primary' | 'success' | 'warning' | 'danger' {
@@ -49,14 +58,14 @@ const ProxyItemBase: React.FC<Props> = (props) => {
 
   const onDelay = useCallback((): void => {
     setLoading(true)
-    void onProxyDelay(group.name, proxy.name, group.testUrl)
+    void onProxyDelay(group.name, proxy.name, group.testUrl, getProviderName(proxy))
       .catch(() => {
         // Delay test failures are reflected by the proxy delay state.
       })
       .finally(() => {
         setLoading(false)
       })
-  }, [group.name, group.testUrl, proxy.name, onProxyDelay])
+  }, [group.name, group.testUrl, proxy, onProxyDelay])
 
   return (
     <Card
@@ -152,6 +161,7 @@ const ProxyItem = React.memo(ProxyItemBase, (prevProps, nextProps) => {
       Boolean((nextProps.proxy as IMihomoProxy).mptcp) &&
     Boolean((prevProps.proxy as IMihomoProxy).smux) ===
       Boolean((nextProps.proxy as IMihomoProxy).smux) &&
+    getProviderName(prevProps.proxy) === getProviderName(nextProps.proxy) &&
     latestDelay(prevProps.proxy) === latestDelay(nextProps.proxy) &&
     prevProps.group.name === nextProps.group.name &&
     prevProps.group.testUrl === nextProps.group.testUrl &&

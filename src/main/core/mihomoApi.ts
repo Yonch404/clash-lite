@@ -148,7 +148,8 @@ function isExpectedDelayFailure(error: unknown): boolean {
 
   return (
     EXPECTED_DELAY_FAILURE_STATUS_CODES.has(status ?? 0) &&
-    /\/(?:proxies|group)\/.+\/delay$/u.test(url)
+    (/\/(?:proxies|group)\/.+\/delay$/u.test(url) ||
+      /\/providers\/proxies\/.+\/.+\/healthcheck$/u.test(url))
   )
 }
 
@@ -231,10 +232,17 @@ export const mihomoProxies = async (): Promise<IMihomoProxies> => {
 interface MihomoRuntimeGroup {
   name: string
   url?: string
+  use?: string[]
+}
+
+interface VisibleMihomoGroupEntry {
+  group: IMihomoGroup
+  testUrl?: string
+  providers: string[]
 }
 
 interface VisibleMihomoGroupsData {
-  entries: { group: IMihomoGroup; testUrl?: string }[]
+  entries: VisibleMihomoGroupEntry[]
   proxies: IMihomoProxies | null
 }
 
@@ -250,20 +258,20 @@ function getVisibleGroupEntries(
   proxies: IMihomoProxies,
   runtimeGroups: MihomoRuntimeGroup[] | undefined,
   mode: OutboundMode
-): { group: IMihomoGroup; testUrl?: string }[] {
-  const groups: { group: IMihomoGroup; testUrl?: string }[] = []
+): VisibleMihomoGroupEntry[] {
+  const groups: VisibleMihomoGroupEntry[] = []
 
-  runtimeGroups?.forEach(({ name, url }) => {
+  runtimeGroups?.forEach(({ name, url, use }) => {
     const group = proxies.proxies[name]
     if (group && 'all' in group && !group.hidden) {
-      groups.push({ group, testUrl: url })
+      groups.push({ group, testUrl: url, providers: use || [] })
     }
   })
 
   if (!groups.find(({ group }) => group.name === 'GLOBAL')) {
     const global = proxies.proxies['GLOBAL']
     if (global && 'all' in global && !global.hidden) {
-      groups.push({ group: global })
+      groups.push({ group: global, providers: [] })
     }
   }
 
@@ -315,13 +323,7 @@ async function getVisibleMihomoGroupsData(force = false): Promise<VisibleMihomoG
   return await loadVisibleMihomoGroupsDataDeduped()
 }
 
-function toGroupSummary({
-  group,
-  testUrl
-}: {
-  group: IMihomoGroup
-  testUrl?: string
-}): IMihomoMixedGroupSummary {
+function toGroupSummary({ group, testUrl }: VisibleMihomoGroupEntry): IMihomoMixedGroupSummary {
   const { all, ...summary } = group
   return {
     ...summary,
@@ -331,11 +333,79 @@ function toGroupSummary({
 }
 
 function toMixedGroup(
-  entry: { group: IMihomoGroup; testUrl?: string },
-  proxies: IMihomoProxies
+  entry: VisibleMihomoGroupEntry,
+  proxies: IMihomoProxies,
+  providerProxies: Record<string, IMihomoProxy>
 ): IMihomoMixedGroup {
-  const all = (entry.group.all || []).map((name) => proxies.proxies[name]).filter(Boolean)
+  const all = (entry.group.all || [])
+    .map((name) => proxies.proxies[name] || providerProxies[name])
+    .filter((proxy): proxy is IMihomoProxy | IMihomoGroup => Boolean(proxy))
   return { ...entry.group, testUrl: entry.testUrl, all }
+}
+
+const PROVIDER_DETAIL_FETCH_THRESHOLD = 8
+
+async function mihomoProxyProvider(name: string): Promise<IMihomoProxyProvider> {
+  const instance = await getAxios()
+  return await instance.get(`/providers/proxies/${encodeURIComponent(name)}`)
+}
+
+async function resolveProviderProxies(
+  entries: VisibleMihomoGroupEntry[],
+  proxies: IMihomoProxies
+): Promise<Record<string, IMihomoProxy>> {
+  const missingProxyNames = new Set<string>()
+  const providerNames = new Set<string>()
+  let fallbackToAllProviders = false
+
+  for (const { group, providers } of entries) {
+    for (const proxyName of group.all || []) {
+      if (proxies.proxies[proxyName]) continue
+
+      missingProxyNames.add(proxyName)
+      if (providers.length > 0) {
+        providers.forEach((provider) => providerNames.add(provider))
+      } else {
+        fallbackToAllProviders = true
+      }
+    }
+  }
+
+  if (missingProxyNames.size === 0) return {}
+
+  const providerEntries: [string, IMihomoProxyProvider][] = []
+  if (fallbackToAllProviders || providerNames.size > PROVIDER_DETAIL_FETCH_THRESHOLD) {
+    const { providers } = await mihomoProxyProviders()
+    providerEntries.push(...Object.entries(providers))
+  } else {
+    const names = [...providerNames]
+    const results = await Promise.allSettled(names.map((name) => mihomoProxyProvider(name)))
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') {
+        providerEntries.push([names[index], result.value])
+      }
+    })
+  }
+
+  const resolved: Record<string, IMihomoProxy> = {}
+  for (const [providerName, provider] of providerEntries) {
+    for (const proxy of provider.proxies || []) {
+      if (!missingProxyNames.has(proxy.name) || resolved[proxy.name]) continue
+      resolved[proxy.name] = {
+        ...proxy,
+        'provider-name': proxy['provider-name'] || provider.name || providerName
+      }
+    }
+  }
+  return resolved
+}
+
+async function resolveMixedGroups(
+  entries: VisibleMihomoGroupEntry[],
+  proxies: IMihomoProxies
+): Promise<IMihomoMixedGroup[]> {
+  const providerProxies = await resolveProviderProxies(entries, proxies)
+  return entries.map((entry) => toMixedGroup(entry, proxies, providerProxies))
 }
 
 export const mihomoGroupSummaries = async (): Promise<IMihomoMixedGroupSummary[]> => {
@@ -352,10 +422,10 @@ export const mihomoGroupsSnapshot = async (
   const details: Record<string, IMihomoMixedGroup> = {}
 
   if (proxies && names.size > 0) {
-    for (const entry of entries) {
-      if (names.has(entry.group.name)) {
-        details[entry.group.name] = toMixedGroup(entry, proxies)
-      }
+    const selectedEntries = entries.filter((entry) => names.has(entry.group.name))
+    const selectedGroups = await resolveMixedGroups(selectedEntries, proxies)
+    for (const group of selectedGroups) {
+      details[group.name] = group
     }
   }
 
@@ -376,7 +446,8 @@ export const mihomoGroupDetail = async (
     throw new Error(`Proxy group not found: ${groupName}`)
   }
 
-  return toMixedGroup(entry, proxies)
+  const [detail] = await resolveMixedGroups([entry], proxies)
+  return detail
 }
 
 export const mihomoProxyProviders = async (): Promise<IMihomoProxyProviders> => {
@@ -389,11 +460,18 @@ export const mihomoChangeProxy = async (group: string, proxy: string): Promise<I
   return await instance.put(`/proxies/${encodeURIComponent(group)}`, { name: proxy })
 }
 
-export const mihomoProxyDelay = async (proxy: string, url?: string): Promise<IMihomoDelay> => {
+export const mihomoProxyDelay = async (
+  proxy: string,
+  url?: string,
+  provider?: string
+): Promise<IMihomoDelay> => {
   const appConfig = await getAppConfig()
   const { delayTestUrl, delayTestTimeout } = appConfig
   const instance = await getAxios()
-  return await instance.get(`/proxies/${encodeURIComponent(proxy)}/delay`, {
+  const endpoint = provider
+    ? `/providers/proxies/${encodeURIComponent(provider)}/${encodeURIComponent(proxy)}/healthcheck`
+    : `/proxies/${encodeURIComponent(proxy)}/delay`
+  return await instance.get(endpoint, {
     params: {
       url: delayTestUrl || url || 'https://www.gstatic.com/generate_204',
       timeout: delayTestTimeout || 5000

@@ -75,7 +75,12 @@ interface ProxyRowProps {
   proxyCols: IAppConfig['proxyCols']
   proxyGridStyle?: CSSProperties
   delayingProxyKeys: ReadonlySet<string>
-  onProxyDelay: (group: string, proxy: string, url?: string) => Promise<IMihomoDelay>
+  onProxyDelay: (
+    group: string,
+    proxy: string,
+    url?: string,
+    provider?: string
+  ) => Promise<IMihomoDelay>
   onSelect: (group: string, proxy: string) => void
 }
 
@@ -219,6 +224,10 @@ function getProxyFlag(proxy: IMihomoProxy | IMihomoGroup, key: keyof IMihomoProx
   return Boolean((proxy as IMihomoProxy)[key])
 }
 
+function getProviderName(proxy: IMihomoProxy | IMihomoGroup): string | undefined {
+  return 'provider-name' in proxy ? proxy['provider-name'] : undefined
+}
+
 function hasSameProxyDisplayData(
   previous: IMihomoProxy | IMihomoGroup,
   next: IMihomoProxy | IMihomoGroup
@@ -232,6 +241,7 @@ function hasSameProxyDisplayData(
     previous.xudp === next.xudp &&
     getProxyFlag(previous, 'mptcp') === getProxyFlag(next, 'mptcp') &&
     getProxyFlag(previous, 'smux') === getProxyFlag(next, 'smux') &&
+    getProviderName(previous) === getProviderName(next) &&
     hasSameVisibleDelay(previous.history, next.history)
   )
 }
@@ -1251,11 +1261,16 @@ const Proxies: React.FC = () => {
   )
 
   const onProxyDelay = useCallback(
-    async (group: string, proxy: string, url?: string): Promise<IMihomoDelay> => {
+    async (
+      group: string,
+      proxy: string,
+      url?: string,
+      provider?: string
+    ): Promise<IMihomoDelay> => {
       let result: IMihomoDelay
 
       try {
-        result = await mihomoProxyDelay(proxy, url)
+        result = await mihomoProxyDelay(proxy, url, provider)
       } catch (error) {
         const timeoutResult = toProxyDelayTimeout(error)
         if (!timeoutResult) {
@@ -1364,7 +1379,11 @@ const Proxies: React.FC = () => {
         for (const proxy of proxies) {
           const promise = Promise.resolve().then(async () => {
             try {
-              const delay = await mihomoProxyDelay(proxy.name, proxyGroups[index].testUrl)
+              const delay = await mihomoProxyDelay(
+                proxy.name,
+                proxyGroups[index].testUrl,
+                getProviderName(proxy)
+              )
               if (typeof delay.delay === 'number') {
                 queueProxyDelay(groupName, proxy.name, delay.delay)
               }

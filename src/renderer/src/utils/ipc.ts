@@ -25,7 +25,7 @@ interface IpcApi {
   mihomoProxyProviders: () => Promise<IMihomoProxyProviders>
   mihomoChangeProxy: (group: string, proxy: string) => Promise<IMihomoProxy>
   mihomoUpgrade: () => Promise<void>
-  mihomoProxyDelay: (proxy: string, url?: string) => Promise<IMihomoDelay>
+  mihomoProxyDelay: (proxy: string, url?: string, provider?: string) => Promise<IMihomoDelay>
   mihomoGroupDelay: (group: string, url?: string) => Promise<IMihomoGroupDelay>
   patchMihomoConfig: (patch: Partial<IMihomoConfig>) => Promise<void>
   subscribeMihomoLogs: () => Promise<void>
