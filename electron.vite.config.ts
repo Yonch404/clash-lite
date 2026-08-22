@@ -55,8 +55,8 @@ export default defineConfig({
   },
   renderer: {
     build: {
-      target: 'chrome148',
-      cssTarget: 'chrome148',
+      target: 'chrome150',
+      cssTarget: 'chrome150',
       minify: isProduction ? 'terser' : false,
       terserOptions,
       sourcemap: false,

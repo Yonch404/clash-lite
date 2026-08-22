@@ -27,7 +27,6 @@ export function createTourDriver(
         popover: {
           title: t('guide.welcome.title'),
           description: t('guide.welcome.description'),
-          side: 'over',
           align: 'center'
         }
       },

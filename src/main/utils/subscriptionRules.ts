@@ -1,8 +1,7 @@
 import net from 'net'
 
 export type SubscriptionDirectTarget =
-  | { type: 'domain'; value: string }
-  | { type: 'ip'; value: string; family: 4 | 6 }
+  { type: 'domain'; value: string } | { type: 'ip'; value: string; family: 4 | 6 }
 
 interface PendingSubscriptionDirectTarget {
   target: SubscriptionDirectTarget
