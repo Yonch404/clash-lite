@@ -4,7 +4,7 @@ import { app, BrowserWindow, Menu, screen, shell } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import icon from '../../resources/app-icon.png?asset'
 import { getAppConfig } from './config'
-import { quitWithoutCore, stopCore } from './core/manager'
+import { quitWithoutCore, stopCoreForExit } from './core/manager'
 import { triggerSysProxy } from './sys/sysproxy'
 import { hideDockIcon, showDockIcon } from './resolve/tray'
 
@@ -187,7 +187,7 @@ function setupWindowEvents(
 
   window.on('session-end', async () => {
     await triggerSysProxy(false)
-    await stopCore()
+    await stopCoreForExit()
   })
 
   window.webContents.setWindowOpenHandler((details) => {

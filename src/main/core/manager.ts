@@ -1,6 +1,7 @@
 import { ChildProcess, execFile, spawn } from 'child_process'
 import { readFile, rm, writeFile } from 'fs/promises'
 import { promisify } from 'util'
+import { setTimeout as delay } from 'timers/promises'
 import path from 'path'
 import os from 'os'
 import { existsSync } from 'fs'
@@ -74,15 +75,69 @@ const unixCtlParam = '-ext-ctl-unix'
 // 核心进程状态
 let child: ChildProcess | null = null
 let retry = 10
-let isRestarting = false
 let coreLaunchMode: 'local' | 'windows-elevated-task' | 'linux-elevated-helper' | null = null
 let coreReady = false
+type CoreLifecyclePhase =
+  'idle' | 'starting' | 'running' | 'stopping' | 'restarting' | 'detached' | 'shutting-down'
+let coreLifecyclePhase: CoreLifecyclePhase = 'idle'
+let coreOperationTail: Promise<void> = Promise.resolve()
+let pendingRestart: Promise<void> | null = null
+let restartAbortController: AbortController | null = null
+let cancelActiveStartup: ((reason: Error) => void) | null = null
+let coreGeneration = 0
+let coreOperationVersion = 0
 
 // 文件监听器
 let coreWatcher: FSWatcher | null = null
 
 function hasCoreProcess(): boolean {
   return Boolean(child && !child.killed && child.exitCode === null && child.signalCode === null)
+}
+
+function hasCoreInstance(): boolean {
+  return coreLaunchMode !== null || hasCoreProcess()
+}
+
+function ensureNotShuttingDown(): void {
+  if (coreLifecyclePhase === 'shutting-down') {
+    throw new Error('Core startup was cancelled because the application is shutting down')
+  }
+}
+
+function setCoreLifecyclePhase(phase: CoreLifecyclePhase): void {
+  if (coreLifecyclePhase !== 'shutting-down' || phase === 'shutting-down') {
+    coreLifecyclePhase = phase
+  }
+}
+
+function runCoreOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const current = coreOperationTail.then(operation, operation)
+  coreOperationTail = current.then(
+    () => undefined,
+    () => undefined
+  )
+  return current
+}
+
+function cancelQueuedCoreWork(reason: Error): void {
+  coreGeneration++
+  coreOperationVersion++
+  restartAbortController?.abort()
+  cancelActiveStartup?.(reason)
+}
+
+function ensureCurrentCoreOperation(version: number): void {
+  ensureNotShuttingDown()
+  if (version !== coreOperationVersion) {
+    throw new Error('Core operation was superseded by a newer lifecycle request')
+  }
+}
+
+function ensureCurrentCoreGeneration(generation: number): void {
+  ensureNotShuttingDown()
+  if (generation !== coreGeneration) {
+    throw new Error('Core startup was superseded by a newer lifecycle operation')
+  }
 }
 
 export function isCoreReady(): boolean {
@@ -118,8 +173,7 @@ export function initCoreWatcher(): void {
       ) {
         await ensureTunCorePrivilege({ prompt: true })
       }
-      await stopCore(true)
-      await startCore()
+      await restartCore(true)
     } catch (e) {
       safeShowErrorBox('mihomo.error.coreStartFailed', `${e}`)
     }
@@ -223,8 +277,8 @@ async function prepareCore(detached: boolean, skipStop = false): Promise<CoreCon
   // generateProfile 返回实际使用的 current
   const current = await generateProfile()
   await checkProfile(current, core, diffWorkDir)
-  if (!skipStop && hasCoreProcess()) {
-    await stopCore()
+  if (!skipStop && hasCoreInstance()) {
+    await stopCoreInternal(true)
   }
   if (process.platform !== 'win32') {
     await cleanupSocketFile()
@@ -541,22 +595,31 @@ async function ensureLinuxTunReady(config: CoreConfig): Promise<void> {
   throw new Error(i18next.t('tun.error.linuxTunPermissionDenied'))
 }
 
-async function startMihomoRuntimeServices(config: CoreConfig): Promise<void> {
+async function startMihomoRuntimeServices(config: CoreConfig, generation: number): Promise<void> {
   await waitForCoreReady({ maxRetries: 100, retryIntervalMs: 100, throwOnFailure: true })
+  ensureCurrentCoreGeneration(generation)
   await getAxios(true)
+  ensureCurrentCoreGeneration(generation)
   await ensureWindowsTunReady(config)
+  ensureCurrentCoreGeneration(generation)
   await ensureLinuxTunReady(config)
+  ensureCurrentCoreGeneration(generation)
   await startMihomoTraffic()
+  ensureCurrentCoreGeneration(generation)
   await startMihomoMemory()
+  ensureCurrentCoreGeneration(generation)
   await startSubscribedMihomoStreams()
+  ensureCurrentCoreGeneration(generation)
   retry = 10
   setCoreReady(true)
 }
 
-function createTimedProviderReadyPromise(): Promise<void> {
+function createTimedProviderReadyPromise(generation: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(() => {
-      mainWindow?.webContents.send('groupsUpdated')
+      if (generation === coreGeneration && coreLifecyclePhase !== 'shutting-down') {
+        mainWindow?.webContents.send('groupsUpdated')
+      }
       resolve()
     }, 2000)
   })
@@ -566,6 +629,7 @@ function createTimedProviderReadyPromise(): Promise<void> {
 function setupCoreListeners(
   proc: ChildProcess,
   config: CoreConfig,
+  generation: number,
   resolve: (value: Promise<void>[]) => void,
   reject: (reason: unknown) => void
 ): void {
@@ -576,6 +640,7 @@ function setupCoreListeners(
   const resolveStartup = (value: Promise<void>[]): void => {
     if (startupSettled) return
     startupSettled = true
+    if (cancelActiveStartup === cancelStartup) cancelActiveStartup = null
     resolve(value)
   }
 
@@ -585,8 +650,14 @@ function setupCoreListeners(
     }
     if (startupSettled) return
     startupSettled = true
+    if (cancelActiveStartup === cancelStartup) cancelActiveStartup = null
     reject(reason)
   }
+
+  const cancelStartup = (reason: Error): void => {
+    rejectStartup(reason, true)
+  }
+  cancelActiveStartup = cancelStartup
 
   const createProviderReadyPromise = (): Promise<void> => {
     return new Promise((innerResolve) => {
@@ -601,7 +672,9 @@ function setupCoreListeners(
         if (settled) return
         settled = true
         cleanup()
-        mainWindow?.webContents.send('groupsUpdated')
+        if (generation === coreGeneration && coreLifecyclePhase !== 'shutting-down') {
+          mainWindow?.webContents.send('groupsUpdated')
+        }
         innerResolve()
       }
       function onOutput(innerData: Buffer): void {
@@ -622,7 +695,7 @@ function setupCoreListeners(
     if (startupTask) return
 
     startupTask = (async () => {
-      await startMihomoRuntimeServices(config)
+      await startMihomoRuntimeServices(config, generation)
       resolveStartup([createProviderReadyPromise()])
     })()
 
@@ -681,19 +754,15 @@ function setupCoreListeners(
 
   proc.on('close', async (code, signal) => {
     managerLogger.info(`Core closed, code: ${code}, signal: ${signal}`)
-    setCoreReady(false)
+    const wasCurrentGeneration = generation === coreGeneration
 
     if (child === proc) {
       child = null
+      coreLaunchMode = null
     }
-
-    if (skipAutoRestart) {
-      return
-    }
-
-    if (isRestarting) {
-      managerLogger.info('Core closed during restart, skipping auto-restart')
-      return
+    if (wasCurrentGeneration) {
+      coreGeneration++
+      setCoreReady(false)
     }
 
     if (!startupSettled) {
@@ -704,12 +773,24 @@ function setupCoreListeners(
       return
     }
 
-    if (retry) {
+    if (
+      skipAutoRestart ||
+      !wasCurrentGeneration ||
+      !['starting', 'running'].includes(coreLifecyclePhase)
+    ) {
+      return
+    }
+
+    if (retry > 0) {
       managerLogger.info('Try Restart Core')
       retry--
-      await restartCore()
+      void restartCore(true).catch((error) => {
+        void managerLogger.error('Automatic core restart failed', error)
+      })
     } else {
-      await stopCore()
+      void stopCore().catch((error) => {
+        void managerLogger.error('Failed to stop core after retry exhaustion', error)
+      })
     }
   })
 
@@ -718,9 +799,15 @@ function setupCoreListeners(
   startRuntimeServices()
 }
 
-// 启动核心
-export async function startCore(detached = false, skipStop = false): Promise<Promise<void>[]> {
+async function startCoreInternal(
+  detached = false,
+  skipStop = false,
+  operationVersion = coreOperationVersion
+): Promise<Promise<void>[]> {
+  ensureCurrentCoreOperation(operationVersion)
   const config = await prepareCore(detached, skipStop)
+  ensureCurrentCoreOperation(operationVersion)
+  const generation = ++coreGeneration
 
   if (config.useWindowsElevatedTask) {
     const [controllerHost, controllerPort] = config.controllerAddress.split(':')
@@ -736,10 +823,12 @@ export async function startCore(detached = false, skipStop = false): Promise<Pro
     }
 
     await startWindowsElevatedCore(request)
+    ensureCurrentCoreOperation(operationVersion)
+    ensureCurrentCoreGeneration(generation)
     coreLaunchMode = 'windows-elevated-task'
     child = null
-    await startMihomoRuntimeServices(config)
-    return [createTimedProviderReadyPromise()]
+    await startMihomoRuntimeServices(config, generation)
+    return [createTimedProviderReadyPromise(generation)]
   }
 
   if (config.useLinuxElevatedHelper) {
@@ -754,15 +843,19 @@ export async function startCore(detached = false, skipStop = false): Promise<Pro
     }
 
     await startLinuxElevatedCore(request)
+    ensureCurrentCoreOperation(operationVersion)
+    ensureCurrentCoreGeneration(generation)
     coreLaunchMode = 'linux-elevated-helper'
     child = null
-    await startMihomoRuntimeServices(config)
-    return [createTimedProviderReadyPromise()]
+    await startMihomoRuntimeServices(config, generation)
+    return [createTimedProviderReadyPromise(generation)]
   }
 
   if (process.platform === 'win32') {
     await stopWindowsElevatedCore()
   }
+  ensureCurrentCoreOperation(operationVersion)
+  ensureCurrentCoreGeneration(generation)
 
   const proc = spawnCoreProcess(config)
   child = proc
@@ -776,15 +869,42 @@ export async function startCore(detached = false, skipStop = false): Promise<Pro
     return [new Promise(() => {})]
   }
 
-  return new Promise<Promise<void>[]>((resolve, reject) => {
-    setupCoreListeners(proc, config, resolve, reject)
+  const readiness = await new Promise<Promise<void>[]>((resolve, reject) => {
+    setupCoreListeners(proc, config, generation, resolve, reject)
+  })
+  ensureCurrentCoreGeneration(generation)
+  if (child !== proc || !hasCoreProcess()) {
+    throw new Error('Core exited before startup completed')
+  }
+  return readiness
+}
+
+export function startCore(detached = false, skipStop = false): Promise<Promise<void>[]> {
+  ensureNotShuttingDown()
+  const operationVersion = coreOperationVersion
+  return runCoreOperation(async () => {
+    ensureCurrentCoreOperation(operationVersion)
+    setCoreLifecyclePhase('starting')
+    try {
+      const readiness = await startCoreInternal(detached, skipStop, operationVersion)
+      setCoreLifecyclePhase(detached ? 'detached' : 'running')
+      return readiness
+    } catch (error) {
+      await stopCoreInternal(true)
+      setCoreLifecyclePhase('idle')
+      throw error
+    }
   })
 }
 
-// 停止核心
-export async function stopCore(force = false): Promise<void> {
-  void force
+async function stopCoreProcessAndStreams(cancelStartup = true): Promise<void> {
+  coreGeneration++
   setCoreReady(false)
+
+  if (cancelStartup) {
+    cancelActiveStartup?.(new Error('Core startup was cancelled by a stop request'))
+    cancelActiveStartup = null
+  }
 
   if (coreLaunchMode === 'windows-elevated-task') {
     await stopWindowsElevatedCore()
@@ -801,7 +921,9 @@ export async function stopCore(force = false): Promise<void> {
   stopMihomoConnections()
   stopMihomoLogs()
   stopMihomoMemory()
+}
 
+async function cleanupStoppedCoreResources(): Promise<void> {
   try {
     await getAxios(true)
   } catch (error) {
@@ -813,75 +935,102 @@ export async function stopCore(force = false): Promise<void> {
   }
 }
 
+async function stopCoreInternal(force = false, cancelStartup = true): Promise<void> {
+  void force
+  await stopCoreProcessAndStreams(cancelStartup)
+  await cleanupStoppedCoreResources()
+}
+
+export function stopCore(force = false): Promise<void> {
+  cancelQueuedCoreWork(new Error('Core operation was cancelled by a stop request'))
+  return runCoreOperation(async () => {
+    ensureNotShuttingDown()
+    setCoreLifecyclePhase('stopping')
+    try {
+      await stopCoreInternal(force)
+    } finally {
+      setCoreLifecyclePhase('idle')
+    }
+  })
+}
+
+export async function stopCoreForExit(): Promise<void> {
+  setCoreLifecyclePhase('shutting-down')
+  cancelQueuedCoreWork(new Error('Core startup was cancelled because the application is exiting'))
+  await stopCoreInternal(true)
+}
+
 setStopCoreBeforeAdminRestart(stopCore)
 
-// 重启核心
-export async function restartCore(): Promise<void> {
-  if (isRestarting) {
-    managerLogger.info('Core restart already in progress, skipping duplicate request')
-    return
-  }
+export function restartCore(forceStop = false): Promise<void> {
+  ensureNotShuttingDown()
+  if (pendingRestart) return pendingRestart
 
-  isRestarting = true
-  let retryCount = 0
   const maxRetries = 3
+  const operationVersion = coreOperationVersion
+  const controller = new AbortController()
+  restartAbortController = controller
 
-  try {
-    // 先显式停止核心，确保状态干净
-    await stopCore()
+  const operation = runCoreOperation(async () => {
+    setCoreLifecyclePhase('restarting')
 
-    // 尝试启动核心，失败时重试
-    while (retryCount < maxRetries) {
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      ensureCurrentCoreOperation(operationVersion)
+      if (controller.signal.aborted) {
+        throw new Error('Core restart was cancelled')
+      }
+
       try {
-        // skipStop=true 因为我们已经在上面停止了核心
-        await startCore(false, true)
-        return // 成功启动，退出函数
-      } catch (e) {
-        retryCount++
-        managerLogger.error(`restart core failed (attempt ${retryCount}/${maxRetries})`, e)
-
-        if (retryCount >= maxRetries) {
-          throw e
+        await stopCoreInternal(forceStop || attempt > 1)
+        ensureCurrentCoreOperation(operationVersion)
+        await startCoreInternal(false, true, operationVersion)
+        setCoreLifecyclePhase('running')
+        return
+      } catch (error) {
+        await stopCoreInternal(true)
+        if (
+          attempt >= maxRetries ||
+          controller.signal.aborted ||
+          coreLifecyclePhase === 'shutting-down'
+        ) {
+          throw error
         }
 
-        // 重试前等待一段时间
-        await new Promise((resolve) => setTimeout(resolve, 1000 * retryCount))
-        // 确保清理干净再重试
-        await stopCore()
-        await cleanupSocketFile()
+        managerLogger.error(`restart core failed (attempt ${attempt}/${maxRetries})`, error)
+        await delay(1000 * attempt, undefined, { signal: controller.signal })
       }
     }
-  } finally {
-    isRestarting = false
-  }
+
+    throw new Error('Core restart attempts exhausted')
+  }).finally(() => {
+    if (restartAbortController === controller) restartAbortController = null
+    if (pendingRestart === operation) pendingRestart = null
+    if (coreLifecyclePhase === 'restarting') setCoreLifecyclePhase('idle')
+  })
+
+  pendingRestart = operation
+  return operation
 }
 
 // 保持核心运行
-export async function keepCoreAlive(): Promise<void> {
-  try {
-    await startCore(true)
-    if (child?.pid) {
-      await writeFile(path.join(dataDir(), 'core.pid'), child.pid.toString())
-    }
-  } catch (e) {
-    safeShowErrorBox('mihomo.error.coreStartFailed', `${e}`)
-  }
-}
-
-// 退出但保持核心运行
-export async function quitWithoutCore(): Promise<void> {
-  managerLogger.info(`Starting lightweight mode on platform: ${process.platform}`)
-
+export async function keepCoreAlive(): Promise<boolean> {
   try {
     await startCore(true)
     if (child?.pid) {
       await writeFile(path.join(dataDir(), 'core.pid'), child.pid.toString())
       managerLogger.info(`Core started in lightweight mode with PID: ${child.pid}`)
     }
+    return Boolean(child?.pid)
   } catch (e) {
-    managerLogger.error('Failed to start core in lightweight mode:', e)
     safeShowErrorBox('mihomo.error.coreStartFailed', `${e}`)
+    return false
   }
+}
+
+// 退出但保持核心运行
+export async function quitWithoutCore(): Promise<void> {
+  managerLogger.info(`Starting lightweight mode on platform: ${process.platform}`)
+  if (!(await keepCoreAlive())) return
 
   await startMonitor(true)
   managerLogger.info('Exiting main process, core will continue running in background')

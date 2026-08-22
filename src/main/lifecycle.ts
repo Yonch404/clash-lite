@@ -3,7 +3,7 @@ import { promisify } from 'util'
 import { stat } from 'fs/promises'
 import { existsSync } from 'fs'
 import { app, powerMonitor } from 'electron'
-import { stopCore, cleanupCoreWatcher } from './core/manager'
+import { stopCoreForExit, cleanupCoreWatcher } from './core/manager'
 import { triggerSysProxy, disableSysProxySync } from './sys/sysproxy'
 import { exePath } from './utils/dirs'
 import { abortPendingRequests } from './utils/chromeRequest'
@@ -142,7 +142,7 @@ export function setupAppLifecycle(): void {
         triggerSysProxy(false).then(() => {
           sysProxyDisabled = true
         }),
-        stopCore()
+        stopCoreForExit()
       ]).then(() => {}),
       3000
     )
