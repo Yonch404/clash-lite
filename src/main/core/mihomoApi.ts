@@ -470,11 +470,11 @@ const mihomoTraffic = async (): Promise<void> => {
   mihomoApiLogger.info(`Creating traffic WebSocket with URL: ${wsUrl}`)
   mihomoTrafficWs = new WebSocket(wsUrl, connection.wsOptions)
 
-  mihomoTrafficWs.onmessage = async (e): Promise<void> => {
+  mihomoTrafficWs.onmessage = (e): void => {
     const data = e.data as string
-    const json = JSON.parse(data) as IMihomoTrafficInfo
     trafficRetry = MAX_RETRY
     try {
+      const json = JSON.parse(data) as IMihomoTrafficInfo
       mainWindow?.webContents.send('mihomoTraffic', json)
       if (process.platform !== 'linux') {
         tray?.setToolTip(
@@ -755,7 +755,7 @@ const mihomoConnections = async (): Promise<void> => {
 
 export async function SysProxyStatus(): Promise<boolean> {
   const [appConfig, profileUsable] = await Promise.all([getAppConfig(), hasUsableCurrentProfile()])
-  return profileUsable && appConfig.sysProxy.enable
+  return profileUsable && appConfig?.sysProxy?.enable === true
 }
 
 export const TunStatus = async (): Promise<boolean> => {
