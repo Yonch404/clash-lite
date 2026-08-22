@@ -6,6 +6,7 @@ import * as zlib from 'zlib'
 import { performance } from 'perf_hooks'
 import { promisify } from 'util'
 import { URL } from 'url'
+import { getChromeCaBundle } from './certificate'
 
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD'
@@ -117,7 +118,8 @@ export function abortPendingRequests(): void {
 }
 
 /**
- * Make HTTP requests through Node's TLS stack.
+ * Make HTTP requests through Node's TLS stack with Clash Lite's bundled Chrome CA bundle.
+ * HTTPS requests pass `ca` explicitly, so Node does not fall back to system roots.
  */
 export async function request<T = unknown>(
   url: string,
@@ -257,10 +259,11 @@ async function performRequest(url: string, options: RequiredMethodOptions): Prom
 
   const proxy = normalizeProxy(options.proxy)
   if (target.protocol === 'https:') {
+    const ca = await getChromeCaBundle()
     if (proxy) {
-      return performHttpsViaHttpProxy(target, options, proxy)
+      return performHttpsViaHttpProxy(target, options, proxy, ca)
     }
-    return performDirectHttps(target, options)
+    return performDirectHttps(target, options, ca)
   }
 
   if (proxy) {
@@ -276,7 +279,7 @@ type RequiredLatencyOptions = Required<Pick<LatencyMeasureOptions, 'timeout'>> &
 function normalizeProxy(proxy: RequestOptions['proxy']): HttpProxyOptions | undefined {
   if (!proxy) return undefined
   if (proxy.protocol !== 'http') {
-    throw new Error(`Unsupported proxy protocol: ${proxy.protocol}`)
+    throw new Error(`Unsupported proxy protocol for custom certificate store: ${proxy.protocol}`)
   }
   return { protocol: 'http', host: proxy.host, port: proxy.port }
 }
@@ -292,10 +295,11 @@ async function performLatencyRequest(
 
   const proxy = normalizeProxy(options.proxy)
   if (target.protocol === 'https:') {
+    const ca = await getChromeCaBundle()
     if (proxy) {
-      return performLatencyHttpsViaHttpProxy(target, options, proxy)
+      return performLatencyHttpsViaHttpProxy(target, options, proxy, ca)
     }
-    return performDirectHttpsLatency(target, options)
+    return performDirectHttpsLatency(target, options, ca)
   }
 
   if (proxy) {
@@ -338,7 +342,11 @@ function performDirectHttpLatency(
   )
 }
 
-function performDirectHttps(target: URL, options: RequiredMethodOptions): Promise<RawResponse> {
+function performDirectHttps(
+  target: URL,
+  options: RequiredMethodOptions,
+  ca: Buffer
+): Promise<RawResponse> {
   const requestOptions: https.RequestOptions = {
     protocol: 'https:',
     hostname: target.hostname,
@@ -346,6 +354,7 @@ function performDirectHttps(target: URL, options: RequiredMethodOptions): Promis
     method: options.method,
     path: getRequestPath(target),
     headers: buildRequestHeaders(target, options.headers),
+    ca,
     rejectUnauthorized: true,
     servername: getServername(target)
   }
@@ -357,7 +366,8 @@ function performDirectHttps(target: URL, options: RequiredMethodOptions): Promis
 
 function performDirectHttpsLatency(
   target: URL,
-  options: RequiredLatencyOptions
+  options: RequiredLatencyOptions,
+  ca: Buffer
 ): Promise<LatencyResponse> {
   const requestOptions: https.RequestOptions = {
     protocol: 'https:',
@@ -366,6 +376,7 @@ function performDirectHttpsLatency(
     method: 'HEAD',
     path: getRequestPath(target),
     headers: buildRequestHeaders(target),
+    ca,
     rejectUnauthorized: true,
     servername: getServername(target),
     agent: latencyHttpsAgent
@@ -418,9 +429,10 @@ function performLatencyHttpViaHttpProxy(
 async function performHttpsViaHttpProxy(
   target: URL,
   options: RequiredMethodOptions,
-  proxy: HttpProxyOptions
+  proxy: HttpProxyOptions,
+  ca: Buffer
 ): Promise<RawResponse> {
-  const socket = await createProxyTlsSocket(target, proxy, options.timeout ?? 30000)
+  const socket = await createProxyTlsSocket(target, proxy, ca, options.timeout ?? 30000)
   const requestOptions: https.RequestOptions = {
     protocol: 'https:',
     hostname: target.hostname,
@@ -445,9 +457,10 @@ async function performHttpsViaHttpProxy(
 async function performLatencyHttpsViaHttpProxy(
   target: URL,
   options: RequiredLatencyOptions,
-  proxy: HttpProxyOptions
+  proxy: HttpProxyOptions,
+  ca: Buffer
 ): Promise<LatencyResponse> {
-  const socket = await createProxyTlsSocket(target, proxy, options.timeout)
+  const socket = await createProxyTlsSocket(target, proxy, ca, options.timeout)
   const requestOptions: https.RequestOptions = {
     protocol: 'https:',
     hostname: target.hostname,
@@ -472,6 +485,7 @@ async function performLatencyHttpsViaHttpProxy(
 function createProxyTlsSocket(
   target: URL,
   proxy: HttpProxyOptions,
+  ca: Buffer,
   timeout: number
 ): Promise<tls.TLSSocket> {
   return new Promise((resolve, reject) => {
@@ -530,6 +544,7 @@ function createProxyTlsSocket(
       tlsSocket = tls.connect({
         socket,
         servername: getServername(target),
+        ca,
         rejectUnauthorized: true
       })
       trackSocket(tlsSocket)
