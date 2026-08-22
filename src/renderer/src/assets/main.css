@@ -21,6 +21,13 @@
   --default-font-family: var(--app-text-font-family), sans-serif;
 }
 
+html,
+body,
+#root {
+  background-color: hsl(var(--heroui-background));
+  color: hsl(var(--heroui-foreground));
+}
+
 .app-nodrag {
   -webkit-app-region: none;
 }
@@ -75,28 +82,22 @@
   background-color: transparent;
 }
 
-/* Light mode */
-@media (prefers-color-scheme: light) {
-  *::-webkit-scrollbar-thumb {
-    background: #c0c1c58f;
-    border-radius: 5px;
-  }
-
-  *::-webkit-scrollbar-thumb:hover {
-    background: #c0c1c550;
-  }
+.light *::-webkit-scrollbar-thumb {
+  background: #c0c1c58f;
+  border-radius: 5px;
 }
 
-/* Dark mode */
-@media (prefers-color-scheme: dark) {
-  *::-webkit-scrollbar-thumb {
-    background: #c0c1c550;
-    border-radius: 5px;
-  }
+.light *::-webkit-scrollbar-thumb:hover {
+  background: #c0c1c550;
+}
 
-  *::-webkit-scrollbar-thumb:hover {
-    background: #c0c1c58f;
-  }
+.dark *::-webkit-scrollbar-thumb {
+  background: #c0c1c550;
+  border-radius: 5px;
+}
+
+.dark *::-webkit-scrollbar-thumb:hover {
+  background: #c0c1c58f;
 }
 
 .sider-card-title {

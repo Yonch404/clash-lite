@@ -56,9 +56,22 @@ const App: React.FC = () => {
   }, [t])
 
   useEffect(() => {
-    setNativeTheme(appTheme)
     setTheme(appTheme)
-    setTitlebar()
+    let cancelled = false
+    let frameId: number | undefined
+
+    void setNativeTheme(appTheme)
+      .catch(() => {})
+      .finally(() => {
+        frameId = window.requestAnimationFrame(() => {
+          if (!cancelled) setTitlebar()
+        })
+      })
+
+    return () => {
+      cancelled = true
+      if (frameId !== undefined) window.cancelAnimationFrame(frameId)
+    }
   }, [appTheme, systemTheme, setTheme, setTitlebar])
 
   useEffect(() => {
@@ -68,7 +81,7 @@ const App: React.FC = () => {
   }, [setTitlebar])
 
   return (
-    <div className="w-full h-screen flex">
+    <div className="w-full h-screen flex bg-background text-foreground">
       <div
         style={{ width: `${SIDER_WIDTH}px` }}
         className="side h-full overflow-y-auto no-scrollbar shrink-0"
