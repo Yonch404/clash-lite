@@ -137,3 +137,46 @@ export async function waitForCoreReady(options: CoreReadyOptions = {}): Promise<
 
   return false
 }
+
+function normalizeProcessName(name: string): string {
+  return name
+    .trim()
+    .replace(/^.*[\\/]/u, '')
+    .replace(/\.exe$/iu, '')
+    .toLowerCase()
+}
+
+export async function verifyProcessOwner(pid: number, expectedName: string): Promise<boolean> {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false
+
+  try {
+    process.kill(pid, 0)
+  } catch {
+    return false
+  }
+
+  try {
+    let processName: string
+
+    if (process.platform === 'win32') {
+      const { stdout } = await execFilePromise(
+        'tasklist.exe',
+        ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
+        { encoding: 'utf8', windowsHide: true, timeout: 1000 }
+      )
+      const [, imageName] = String(stdout).match(/^"([^"]+)"/u) || []
+      if (!imageName) return false
+      processName = imageName
+    } else {
+      const { stdout } = await execFilePromise('ps', ['-p', String(pid), '-o', 'comm='], {
+        encoding: 'utf8',
+        timeout: 1000
+      })
+      processName = String(stdout)
+    }
+
+    return normalizeProcessName(processName) === normalizeProcessName(expectedName)
+  } catch {
+    return false
+  }
+}

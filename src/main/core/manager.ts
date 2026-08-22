@@ -39,7 +39,7 @@ import {
   getSessionAdminStatus,
   setStopCoreBeforeAdminRestart
 } from './permissions'
-import { cleanupSocketFile, waitForCoreReady } from './process'
+import { cleanupSocketFile, verifyProcessOwner, waitForCoreReady } from './process'
 import {
   getWindowsControllerEndpoint,
   startWindowsElevatedCore,
@@ -207,8 +207,10 @@ async function prepareCore(detached: boolean, skipStop = false): Promise<CoreCon
     if (existsSync(pidPath)) {
       const pid = parseInt(await readFile(pidPath, 'utf-8'), 10)
       try {
-        if (!Number.isNaN(pid) && pid !== process.pid) {
+        if (await verifyProcessOwner(pid, 'mihomo')) {
           process.kill(pid, 'SIGINT')
+        } else if (!Number.isNaN(pid)) {
+          managerLogger.info(`PID ${pid} is not owned by mihomo, skipping kill`)
         }
       } catch {
         // ignore
