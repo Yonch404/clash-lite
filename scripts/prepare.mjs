@@ -3,6 +3,7 @@ import AdmZip from 'adm-zip'
 import path from 'path'
 import zlib from 'zlib'
 import { execSync } from 'child_process'
+import { createHash } from 'crypto'
 
 const cwd = process.cwd()
 const TEMP_DIR = path.join(cwd, 'node_modules/.temp')
@@ -13,16 +14,14 @@ if (process.argv.slice(2).length !== 0) {
 }
 
 /* ======= mihomo release ======= */
-const MIHOMO_RELEASE_API = 'https://api.github.com/repos/Yonch404/mihomo/releases/latest'
+const MIHOMO_RELEASE_API = 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest'
 let MIHOMO_RELEASE
-const CHROME_CERTIFICATE_URL =
-  'https://raw.githubusercontent.com/SagerNet/sing-box/testing/common/certificate/chrome.pem'
 
 const MIHOMO_MAP = {
-  'win32-x64': 'mihomo-singbox-windows-amd64-v3',
-  'win32-arm64': 'mihomo-singbox-windows-arm64',
-  'linux-x64': 'mihomo-singbox-linux-amd64-v3',
-  'linux-arm64': 'mihomo-singbox-linux-arm64'
+  'win32-x64': 'mihomo-windows-amd64-v3',
+  'win32-arm64': 'mihomo-windows-arm64',
+  'linux-x64': 'mihomo-linux-amd64-v3',
+  'linux-arm64': 'mihomo-linux-arm64'
 }
 
 async function getLatestRelease() {
@@ -61,13 +60,19 @@ function mihomo() {
   const name = MIHOMO_MAP[`${platform}-${arch}`]
   const isWin = platform === 'win32'
   const urlExt = isWin ? 'zip' : 'gz'
-  const asset = MIHOMO_RELEASE?.assets?.find(
-    (item) => item.name.startsWith(`${name}-`) && item.name.endsWith(`.${urlExt}`)
-  )
+  const version = MIHOMO_RELEASE?.tag_name
+  const assetName = version ? `${name}-${version}.${urlExt}` : undefined
+  const asset = MIHOMO_RELEASE?.assets?.find((item) => item.name === assetName)
 
   if (!asset) {
     const availableAssets = MIHOMO_RELEASE?.assets?.map((item) => item.name).join(', ') || 'none'
-    throw new Error(`mihomo asset not found for ${platform}-${arch}. Available: ${availableAssets}`)
+    throw new Error(
+      `mihomo asset "${assetName || 'unknown'}" not found for ${platform}-${arch}. Available: ${availableAssets}`
+    )
+  }
+
+  if (!asset.digest) {
+    throw new Error(`mihomo asset "${asset.name}" does not provide a digest`)
   }
 
   const exeFile = `${name}${isWin ? '.exe' : ''}`
@@ -77,8 +82,25 @@ function mihomo() {
     targetFile: `mihomo${isWin ? '.exe' : ''}`,
     exeFile,
     zipFile: asset.name,
-    downloadURL: asset.browser_download_url
+    downloadURL: asset.browser_download_url,
+    digest: asset.digest
   }
+}
+
+function verifyFileDigest(filePath, digest) {
+  const [algorithm, expectedDigest] = digest.split(':', 2)
+  if (algorithm !== 'sha256' || !/^[a-f0-9]{64}$/i.test(expectedDigest || '')) {
+    throw new Error(`unsupported or invalid asset digest "${digest}"`)
+  }
+
+  const actualDigest = createHash('sha256').update(fs.readFileSync(filePath)).digest('hex')
+  if (actualDigest !== expectedDigest.toLowerCase()) {
+    throw new Error(
+      `mihomo asset digest mismatch: expected ${expectedDigest.toLowerCase()}, got ${actualDigest}`
+    )
+  }
+
+  console.log(`[INFO]: verified sha256 for "${path.basename(filePath)}"`)
 }
 
 function findExtractedFile(dir, predicate) {
@@ -99,7 +121,7 @@ function findExtractedFile(dir, predicate) {
  * download sidecar and rename
  */
 async function resolveSidecar(binInfo) {
-  const { name, targetFile, zipFile, exeFile, downloadURL } = binInfo
+  const { name, targetFile, zipFile, exeFile, downloadURL, digest } = binInfo
 
   const sidecarDir = path.join(cwd, 'extra', 'sidecar')
   const sidecarPath = path.join(sidecarDir, targetFile)
@@ -117,6 +139,7 @@ async function resolveSidecar(binInfo) {
     if (!fs.existsSync(tempZip)) {
       await downloadFile(downloadURL, tempZip)
     }
+    verifyFileDigest(tempZip, digest)
 
     if (zipFile.endsWith('.zip')) {
       const zip = new AdmZip(tempZip)
@@ -154,8 +177,7 @@ async function resolveSidecar(binInfo) {
       })
     }
   } catch (err) {
-    // 需要删除文件
-    fs.rmSync(sidecarPath)
+    fs.rmSync(sidecarPath, { force: true })
     throw err
   } finally {
     fs.rmSync(tempDir, { recursive: true })
@@ -228,18 +250,6 @@ const resolveEnableLoopback = () =>
     file: 'enableLoopback.exe',
     downloadURL: `https://github.com/Kuingsmile/uwp-tool/releases/download/latest/enableLoopback.exe`
   })
-const resolveChromeCertificate = async () => {
-  await resolveResource({
-    file: 'chrome.pem',
-    downloadURL: CHROME_CERTIFICATE_URL
-  })
-
-  const targetPath = path.join(cwd, 'extra', 'files', 'chrome.pem')
-  const content = fs.readFileSync(targetPath, 'utf-8')
-  if (!content.includes('-----BEGIN CERTIFICATE-----')) {
-    throw new Error(`invalid chrome.pem downloaded from ${CHROME_CERTIFICATE_URL}`)
-  }
-}
 /* ======= sysproxy-rs ======= */
 const SYSPROXY_RS_VERSION = 'v0.1.0'
 const SYSPROXY_RS_URL_PREFIX = `https://github.com/mihomo-party-org/sysproxy-rs-opti/releases/download/${SYSPROXY_RS_VERSION}`
@@ -392,7 +402,6 @@ const tasks = [
   { name: 'geosite', func: resolveGeosite, retry: 5 },
   { name: 'geoip', func: resolveGeoIP, retry: 5 },
   { name: 'asn', func: resolveASN, retry: 5 },
-  { name: 'chrome-certificate', func: resolveChromeCertificate, retry: 5 },
   {
     name: 'font',
     func: resolveFont,

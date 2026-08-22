@@ -1,12 +1,12 @@
 # Clash Lite
 
-Clash Lite is a streamlined desktop GUI for [Mihomo](https://github.com/Yonch404/mihomo). It stays focused on subscription import, proxy selection, system proxy, TUN mode, connections, logs, tray, and floating-window essentials.
+Clash Lite is a streamlined desktop GUI for the official [Mihomo](https://github.com/MetaCubeX/mihomo) core. It stays focused on subscription import, proxy selection, system proxy, TUN mode, connections, logs, tray, and floating-window essentials.
 
 Clash Lite is published as an independent application with its own data directory, update channel, package identifiers, and release repository.
 
 ## Scope
 
-- Built on the stable Mihomo core maintained for Clash Lite.
+- Built on the official stable Mihomo core.
 - Supports remote and local profiles, profile update, proxy group switching, connection view, logs, and lightweight network status.
 - Keeps TUN mode available from the sidebar, enabled by default for new configurations, and limited to a simple on/off switch plus firewall reset page.
 - Keeps only the stable non-Smart core update flow.
