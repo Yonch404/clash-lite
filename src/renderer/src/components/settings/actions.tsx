@@ -10,8 +10,8 @@ import {
 import { lazy, Suspense, useState } from 'react'
 import { version } from '@renderer/utils/init'
 import { IoIosHelpCircle } from 'react-icons/io'
-import { getDriver } from '@renderer/App'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import SettingItem from '../base/base-setting-item'
 import SettingCard from '../base/base-setting-card'
 import BaseConfirmModal from '../base/base-confirm-modal'
@@ -20,6 +20,7 @@ const UpdaterModal = lazy(() => import('../updater/updater-modal'))
 
 const Actions: React.FC = () => {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const [newVersion, setNewVersion] = useState('')
   const [changelog, setChangelog] = useState('')
   const [openUpdate, setOpenUpdate] = useState(false)
@@ -51,7 +52,17 @@ const Actions: React.FC = () => {
       )}
       <SettingCard>
         <SettingItem title={t('actions.guide.title')} divider>
-          <Button size="sm" onPress={() => getDriver()?.drive()}>
+          <Button
+            size="sm"
+            onPress={async () => {
+              try {
+                const { createTourDriver } = await import('@renderer/utils/tour')
+                createTourDriver(t, navigate).drive()
+              } catch (error) {
+                toast.error(String(error))
+              }
+            }}
+          >
             {t('actions.guide.button')}
           </Button>
         </SettingItem>

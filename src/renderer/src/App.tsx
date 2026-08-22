@@ -1,44 +1,20 @@
 import { useTheme } from 'next-themes'
-import { Suspense, useCallback, useEffect, useRef } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef } from 'react'
 import { NavigateFunction, useLocation, useNavigate, useRoutes } from 'react-router-dom'
-import OutboundModeSwitcher from '@renderer/components/sider/outbound-mode-switcher'
-import SysproxySwitcher from '@renderer/components/sider/sysproxy-switcher'
-import TunSwitcher from '@renderer/components/sider/tun-switcher'
-import { Button, Divider } from '@heroui/react'
 import { IoSettings } from 'react-icons/io5'
 import routes from '@renderer/routes'
-import ProfileCard from '@renderer/components/sider/profile-card'
-import ProxyCard from '@renderer/components/sider/proxy-card'
-import ConnCard from '@renderer/components/sider/conn-card'
-import LogCard from '@renderer/components/sider/log-card'
-import MihomoCoreCard from '@renderer/components/sider/mihomo-core-card'
-import UpdaterButton from '@renderer/components/updater/updater-button'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { applyTheme, setNativeTheme, setTitleBarOverlay } from '@renderer/utils/ipc'
 import { platform } from '@renderer/utils/init'
 import { TitleBarOverlayOptions } from 'electron'
-import NetworkCard from '@renderer/components/sider/network-card'
-import { createTourDriver, getDriver, startTourIfNeeded } from '@renderer/utils/tour'
-import 'driver.js/dist/driver.css'
 import { useTranslation } from 'react-i18next'
-import { SiderNavigationProvider } from '@renderer/components/sider/sider-navigation'
 
 let navigate: NavigateFunction
 
-export { getDriver }
+const SiderContent = lazy(() => import('@renderer/components/sider/sider-content'))
+const UpdaterButton = lazy(() => import('@renderer/components/updater/updater-button'))
 
 const SIDER_WIDTH = 250
-
-const SIDER_CARDS = [
-  { key: 'sysproxy', Component: SysproxySwitcher },
-  { key: 'tun', Component: TunSwitcher },
-  { key: 'proxy', Component: ProxyCard },
-  { key: 'profile', Component: ProfileCard },
-  { key: 'connection', Component: ConnCard },
-  { key: 'mihomo', Component: MihomoCoreCard },
-  { key: 'log', Component: LogCard },
-  { key: 'network', Component: NetworkCard }
-]
 
 const App: React.FC = () => {
   const { t } = useTranslation()
@@ -66,8 +42,16 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!tourInitialized.current) {
       tourInitialized.current = true
-      createTourDriver(t, navigate)
-      startTourIfNeeded()
+      if (!window.localStorage.getItem('tourShown')) {
+        void import('@renderer/utils/tour')
+          .then(({ createTourDriver, startTourIfNeeded }) => {
+            createTourDriver(t, navigate)
+            startTourIfNeeded()
+          })
+          .catch((error: unknown) => {
+            console.error('Failed to load the application tour', error)
+          })
+      }
     }
   }, [t])
 
@@ -95,38 +79,36 @@ const App: React.FC = () => {
           >
             <div className="flex ml-1 min-w-0 items-center gap-2">
               <h3 className="text-lg font-bold leading-8">Clash Lite</h3>
-              <UpdaterButton />
+              <Suspense fallback={null}>
+                <UpdaterButton />
+              </Suspense>
             </div>
             <div className="flex items-center gap-1 app-nodrag">
-              <Button
-                size="sm"
-                className="app-nodrag"
-                isIconOnly
-                color={location.pathname.includes('/settings') ? 'primary' : 'default'}
-                variant={location.pathname.includes('/settings') ? 'solid' : 'light'}
-                onPress={() => {
+              <button
+                type="button"
+                aria-label={t('settings.title')}
+                aria-current={location.pathname.includes('/settings') ? 'page' : undefined}
+                className={`app-nodrag inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors ${
+                  location.pathname.includes('/settings')
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-foreground hover:bg-default'
+                }`}
+                onClick={() => {
                   navigate('/settings')
                 }}
               >
                 <IoSettings className="text-[20px]" />
-              </Button>
+              </button>
             </div>
           </div>
         </div>
-        <SiderNavigationProvider>
-          <div className="mt-2 mx-2">
-            <OutboundModeSwitcher />
-          </div>
-          <div style={{ overflowX: 'clip' }}>
-            <div className="grid grid-cols-2 gap-2 m-2">
-              {SIDER_CARDS.map(({ key, Component }) => (
-                <Component key={key} />
-              ))}
-            </div>
-          </div>
-        </SiderNavigationProvider>
+        <Suspense
+          fallback={<div className="mx-2 mt-2 h-[calc(100%-3.5rem)] animate-pulse bg-content1" />}
+        >
+          <SiderContent />
+        </Suspense>
       </div>
-      <Divider orientation="vertical" />
+      <div className="h-full w-px shrink-0 bg-divider" aria-hidden="true" />
       <div
         style={{ width: `calc(100% - ${SIDER_WIDTH + 1}px)` }}
         className="main grow h-full overflow-y-auto"

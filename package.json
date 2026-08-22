@@ -53,6 +53,7 @@
     "@electron-toolkit/eslint-config-ts": "^3.1.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
     "@heroui/react": "2.8.10",
+    "@heroui/system": "2.4.28",
     "@heroui/theme": "2.4.26",
     "@react-types/shared": "3.34.0",
     "@tailwindcss/vite": "4.3.0",

@@ -1,4 +1,3 @@
-import { Button } from '@heroui/react'
 import { ReactNode } from 'react'
 import { ErrorBoundary, FallbackProps } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
@@ -9,27 +8,26 @@ const ErrorFallback = ({ error }: FallbackProps): React.ReactElement => {
   const errorStack = error instanceof Error ? (error.stack ?? '') : ''
 
   return (
-    <div className="p-4">
+    <div className="p-4 text-foreground">
       <h2 className="my-2 text-lg font-bold">{t('common.error.appCrash')}</h2>
 
-      <Button
-        size="sm"
-        color="primary"
-        variant="flat"
-        onPress={() => open('https://github.com/Yonch404/clash-lite/issues/new/choose')}
+      <button
+        type="button"
+        className="mr-2 inline-flex h-8 items-center rounded-md bg-primary/20 px-3 text-sm text-primary transition-colors hover:bg-primary/30"
+        onClick={() => window.open('https://github.com/Yonch404/clash-lite/issues/new/choose')}
       >
         GitHub
-      </Button>
+      </button>
 
-      <Button
-        size="sm"
-        variant="flat"
-        onPress={() =>
-          navigator.clipboard.writeText('```\n' + errorMessage + '\n' + errorStack + '\n```')
+      <button
+        type="button"
+        className="inline-flex h-8 items-center rounded-md bg-default px-3 text-sm transition-colors hover:bg-default-200"
+        onClick={() =>
+          void navigator.clipboard.writeText('```\n' + errorMessage + '\n' + errorStack + '\n```')
         }
       >
         {t('common.error.copyErrorMessage')}
-      </Button>
+      </button>
 
       <p className="my-2">{errorMessage}</p>
 

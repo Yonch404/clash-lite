@@ -6,6 +6,7 @@ import { IoMdGlobe, IoMdPulse } from 'react-icons/io'
 import { useTranslation } from 'react-i18next'
 import { fetchIPInfo, measureLatency } from '@renderer/utils/ipc'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
+import 'flag-icons/css/flag-icons.min.css'
 
 type IPProvider = 'ip.sb' | 'ipwho.is' | 'ipapi.is'
 

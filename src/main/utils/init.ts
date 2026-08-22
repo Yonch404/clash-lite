@@ -7,7 +7,7 @@ import { app, dialog } from 'electron'
 import { startPacServer } from '../resolve/server'
 import { triggerSysProxy } from '../sys/sysproxy'
 import { getAppConfig } from '../config'
-import i18next, { resources } from '../../shared/i18n'
+import i18next from '../../shared/i18n'
 import { stringify } from './yaml'
 import {
   defaultConfig,
@@ -35,6 +35,12 @@ let isRuntimeFilesCompleted = false
 let initBasicPromise: Promise<void> | null = null
 let runtimeFilesPromise: Promise<void> | null = null
 
+const fallbackErrorTitles: Record<string, { zh: string; en: string }> = {
+  'common.error.initFailed': { zh: '应用初始化失败', en: 'Application initialization failed' },
+  'mihomo.error.coreStartFailed': { zh: '内核启动出错', en: 'Core start failed' },
+  'profiles.error.importFailed': { zh: '订阅导入失败', en: 'Subscription import failed' }
+}
+
 export function safeShowErrorBox(titleKey: string, message: string): void {
   let title: string
   try {
@@ -42,8 +48,8 @@ export function safeShowErrorBox(titleKey: string, message: string): void {
     if (!title || title === titleKey) throw new Error('Translation not ready')
   } catch {
     const isZh = app.getLocale().startsWith('zh')
-    const lang = isZh ? resources['zh-CN'].translation : resources['en-US'].translation
-    title = lang[titleKey] || (isZh ? '错误' : 'Error')
+    const fallback = fallbackErrorTitles[titleKey]
+    title = (isZh ? fallback?.zh : fallback?.en) || (isZh ? '错误' : 'Error')
   }
   dialog.showErrorBox(title, message)
 }

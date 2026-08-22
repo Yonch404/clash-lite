@@ -1,6 +1,8 @@
 import { driver } from 'driver.js'
 import { TFunction } from 'i18next'
 import { NavigateFunction } from 'react-router-dom'
+import 'driver.js/dist/driver.css'
+import '@renderer/assets/tour.css'
 
 let driverInstance: ReturnType<typeof driver> | null = null
 
@@ -8,7 +10,10 @@ export function getDriver(): ReturnType<typeof driver> | null {
   return driverInstance
 }
 
-export function createTourDriver(t: TFunction, navigate: NavigateFunction): void {
+export function createTourDriver(
+  t: TFunction,
+  navigate: NavigateFunction
+): ReturnType<typeof driver> {
   driverInstance = driver({
     showProgress: true,
     nextBtnText: t('common.next'),
@@ -151,6 +156,7 @@ export function createTourDriver(t: TFunction, navigate: NavigateFunction): void
       }
     ]
   })
+  return driverInstance
 }
 
 export function startTourIfNeeded(): void {

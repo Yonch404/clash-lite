@@ -8,10 +8,85 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data:; frame-src http://127.0.0.1:*;"
     />
+    <style>
+      html,
+      body,
+      #root {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        background: #f4f4f5;
+      }
+
+      .startup-shell {
+        display: flex;
+        width: 100%;
+        height: 100%;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .startup-spinner {
+        width: 28px;
+        height: 28px;
+        border: 2px solid #d4d4d8;
+        border-top-color: #006fee;
+        border-radius: 50%;
+        animation: startup-spin 0.8s linear infinite;
+      }
+
+      .startup-error {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        color: #18181b;
+        font-family: system-ui, sans-serif;
+      }
+
+      .startup-retry {
+        min-width: 72px;
+        height: 32px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 6px;
+        background: #006fee;
+        color: #fff;
+        cursor: pointer;
+      }
+
+      @keyframes startup-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #18181b;
+        }
+
+        .startup-spinner {
+          border-color: #52525b;
+          border-top-color: #66aaf9;
+        }
+
+        .startup-error {
+          color: #f4f4f5;
+        }
+      }
+    </style>
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="startup-shell" aria-busy="true">
+        <div class="startup-spinner" role="status" aria-label="Clash Lite"></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
