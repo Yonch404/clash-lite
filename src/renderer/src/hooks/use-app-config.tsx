@@ -16,9 +16,12 @@ interface AppConfigContextType {
   patchAppConfig: (value: Partial<IAppConfig>) => Promise<void>
 }
 
-export const AppConfigProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const AppConfigProvider: React.FC<{
+  children: ReactNode
+  initialConfig?: IAppConfig
+}> = ({ children, initialConfig }) => {
   return (
-    <Provider>
+    <Provider initialConfig={initialConfig}>
       <AppConfigContextWrapper>{children}</AppConfigContextWrapper>
     </Provider>
   )

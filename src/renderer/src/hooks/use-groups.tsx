@@ -1,9 +1,10 @@
 import React, { createContext, useContext, ReactNode } from 'react'
 import useSWR from 'swr'
-import { mihomoGroupSummaries } from '@renderer/utils/ipc'
+import { isCoreReady, mihomoGroupSummaries } from '@renderer/utils/ipc'
 
 interface GroupsContextType {
   groups: IMihomoMixedGroupSummary[] | undefined
+  coreReady: boolean
   mutate: () => void
   updateGroups: (groups: IMihomoMixedGroupSummary[]) => void
 }
@@ -59,7 +60,11 @@ function mergeGroupSummaries(
   return changed ? merged : previous
 }
 
-export const GroupsProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const GroupsProvider: React.FC<{
+  children: ReactNode
+  initialCoreReady?: boolean
+}> = ({ children, initialCoreReady = false }) => {
+  const [coreReady, setCoreReady] = React.useState(initialCoreReady)
   const groupsRef = React.useRef<IMihomoMixedGroupSummary[] | undefined>(undefined)
   const fetchGroups = React.useCallback(async () => {
     const groups = mergeGroupSummaries(groupsRef.current, await mihomoGroupSummaries())
@@ -67,11 +72,11 @@ export const GroupsProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     return groups
   }, [])
   const { data: groups, mutate } = useSWR<IMihomoMixedGroupSummary[]>(
-    'mihomoGroupSummaries',
+    coreReady ? 'mihomoGroupSummaries' : null,
     fetchGroups,
     {
-      errorRetryInterval: 200,
-      errorRetryCount: 10,
+      errorRetryInterval: 1000,
+      errorRetryCount: 3,
       refreshInterval: 30000,
       dedupingInterval: 0,
       keepPreviousData: true,
@@ -93,6 +98,25 @@ export const GroupsProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   )
 
   React.useEffect(() => {
+    let disposed = false
+    const handler = (): void => {
+      setCoreReady(true)
+    }
+
+    window.electron.ipcRenderer.on('core-started', handler)
+    void isCoreReady()
+      .then((ready) => {
+        if (!disposed) setCoreReady(ready)
+      })
+      .catch(() => {})
+
+    return (): void => {
+      disposed = true
+      window.electron.ipcRenderer.removeListener('core-started', handler)
+    }
+  }, [])
+
+  React.useEffect(() => {
     groupsRef.current = groups
   }, [groups])
 
@@ -107,7 +131,7 @@ export const GroupsProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, [refreshGroups])
 
   return (
-    <GroupsContext.Provider value={{ groups, mutate: refreshGroups, updateGroups }}>
+    <GroupsContext.Provider value={{ groups, coreReady, mutate: refreshGroups, updateGroups }}>
       {children}
     </GroupsContext.Provider>
   )

@@ -14,11 +14,18 @@ const ControledMihomoConfigContext = createContext<ControledMihomoConfigContextT
   undefined
 )
 
-export const ControledMihomoConfigProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const ControledMihomoConfigProvider: React.FC<{
+  children: ReactNode
+  initialConfig?: Partial<IMihomoConfig>
+}> = ({ children, initialConfig }) => {
   const { t } = useTranslation()
   const { data: controledMihomoConfig, mutate: mutateControledMihomoConfig } = useSWR(
     'getControledMihomoConfig',
-    () => getControledMihomoConfig()
+    () => getControledMihomoConfig(),
+    {
+      fallbackData: initialConfig,
+      revalidateOnMount: initialConfig === undefined
+    }
   )
 
   const patchControledMihomoConfig = async (value: Partial<IMihomoConfig>): Promise<void> => {

@@ -1,12 +1,13 @@
 import { Button } from '@heroui/react'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { checkUpdate } from '@renderer/utils/ipc'
-import React, { lazy, Suspense, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useState } from 'react'
 import useSWR from 'swr'
 import { MdNewReleases } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
 
 const UpdaterModal = lazy(() => import('./updater-modal'))
+const AUTO_UPDATE_START_DELAY = 10_000
 
 interface Props {
   iconOnly?: boolean
@@ -18,13 +19,26 @@ const UpdaterButton: React.FC<Props> = (props) => {
   const { iconOnly } = props
   const { autoCheckUpdate } = appConfig || {}
   const [openModal, setOpenModal] = useState(false)
-  const { data: latest } = useSWR(
-    autoCheckUpdate ? 'checkUpdate' : undefined,
-    autoCheckUpdate ? checkUpdate : (): undefined => {},
-    {
-      refreshInterval: 1000 * 60 * 10
+  const [startupDelayElapsed, setStartupDelayElapsed] = useState(false)
+  useEffect(() => {
+    if (!autoCheckUpdate) {
+      setStartupDelayElapsed(false)
+      return
     }
-  )
+
+    const timer = window.setTimeout(() => {
+      setStartupDelayElapsed(true)
+    }, AUTO_UPDATE_START_DELAY)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [autoCheckUpdate])
+
+  const shouldCheckUpdate = Boolean(autoCheckUpdate && startupDelayElapsed)
+  const { data: latest } = useSWR(shouldCheckUpdate ? 'checkUpdate' : null, checkUpdate, {
+    refreshInterval: 1000 * 60 * 10
+  })
   if (!latest) return null
 
   return (

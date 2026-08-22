@@ -1,4 +1,3 @@
-import { getPlatform, getVersion } from './ipc'
 // const originError = console.error
 // const originWarn = console.warn
 // console.error = function (...args: any[]): void {
@@ -14,10 +13,9 @@ import { getPlatform, getVersion } from './ipc'
 //   originWarn.call(console, args)
 // }
 
-export let platform: NodeJS.Platform
-export let version: string
+export const platform = window.electron.process.platform
+export let version = ''
 
-export async function init(): Promise<void> {
-  platform = await getPlatform()
-  version = await getVersion()
+export function setVersion(nextVersion: string): void {
+  version = nextVersion
 }

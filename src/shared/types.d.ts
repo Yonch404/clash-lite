@@ -354,6 +354,14 @@ interface IProfileConfig {
   items: IProfileItem[]
 }
 
+interface IRendererBootstrapState {
+  appConfig: IAppConfig
+  controledMihomoConfig: Partial<IMihomoConfig>
+  profileConfig: IProfileConfig
+  version: string
+  coreReady: boolean
+}
+
 interface ISubscriptionUserInfo {
   upload: number
   download: number

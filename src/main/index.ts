@@ -114,7 +114,6 @@ if (isWindowsCoreHelperProcess()) {
       mainLogger.error('Failed to initialize background services', error)
     })
 
-    let coreStarted = false
     const coreStartPromise = (async (): Promise<void> => {
       try {
         initCoreWatcher()
@@ -124,7 +123,6 @@ if (isWindowsCoreHelperProcess()) {
             await initProfileUpdater()
           })
         }
-        coreStarted = true
       } catch (e) {
         safeShowErrorBox('mihomo.error.coreStartFailed', `${e}`)
       }
@@ -147,10 +145,6 @@ if (isWindowsCoreHelperProcess()) {
     await Promise.all(uiTasks)
     void runtimeInitPromise
     await Promise.all([coreStartPromise, monitorPromise])
-
-    if (coreStarted) {
-      mainWindow?.webContents.send('core-started')
-    }
 
     app.on('activate', () => {
       showMainWindow()

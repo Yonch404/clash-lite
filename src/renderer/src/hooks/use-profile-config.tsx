@@ -29,9 +29,12 @@ interface ProfileConfigContextType {
 
 const ProfileConfigContext = React.createContext<ProfileConfigContextType | undefined>(undefined)
 
-export const ProfileConfigProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const ProfileConfigProvider: React.FC<{
+  children: ReactNode
+  initialConfig?: IProfileConfig
+}> = ({ children, initialConfig }) => {
   return (
-    <Provider>
+    <Provider initialConfig={initialConfig}>
       <ProfileConfigContextWrapper>{children}</ProfileConfigContextWrapper>
     </Provider>
   )

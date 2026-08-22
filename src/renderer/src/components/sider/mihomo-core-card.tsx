@@ -9,6 +9,7 @@ import useSWR from 'swr'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { LuCpu } from 'react-icons/lu'
 import { useTranslation } from 'react-i18next'
+import { useGroups } from '@renderer/hooks/use-groups'
 import { handleSiderCardPointerDown, handleSiderCardPress, siderCardClass } from './sider-card'
 import { useSiderNavigation } from './sider-navigation'
 
@@ -18,9 +19,10 @@ interface Props {
 
 const MihomoCoreCard: React.FC<Props> = (props) => {
   const { appConfig } = useAppConfig()
+  const { coreReady } = useGroups()
   const { iconOnly } = props
   const { disableAnimations = false } = appConfig || {}
-  const { data: version, mutate } = useSWR('mihomoVersion', mihomoVersion)
+  const { data: version, mutate } = useSWR(coreReady ? 'mihomoVersion' : null, mihomoVersion)
   const { selected: match, goToPage } = useSiderNavigation('/mihomo')
   const [mem, setMem] = useState(0)
   const [restarting, setRestarting] = useState(false)

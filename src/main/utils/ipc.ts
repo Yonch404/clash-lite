@@ -40,7 +40,7 @@ import {
   setProfileConfig,
   hasUsableCurrentProfile
 } from '../config'
-import { quitWithoutCore, restartCore } from '../core/manager'
+import { isCoreReady, quitWithoutCore, restartCore } from '../core/manager'
 import { triggerSysProxy } from '../sys/sysproxy'
 import { syncConfiguredSysProxy } from '../runtime/networkGuard'
 import { checkUpdate, downloadAndInstallUpdate } from '../resolve/autoUpdater'
@@ -110,6 +110,22 @@ async function changeLanguage(lng: string): Promise<void> {
   ipcMain.emit('updateTrayMenu')
 }
 
+async function getRendererBootstrapState(): Promise<IRendererBootstrapState> {
+  const [appConfig, controledMihomoConfig, profileConfig] = await Promise.all([
+    getAppConfig(),
+    getControledMihomoConfig(),
+    getProfileConfig()
+  ])
+
+  return {
+    appConfig,
+    controledMihomoConfig,
+    profileConfig,
+    version: app.getVersion(),
+    coreReady: isCoreReady()
+  }
+}
+
 async function setTitleBarOverlay(overlay: Electron.TitleBarOverlayOptions): Promise<void> {
   if (mainWindow && typeof mainWindow.setTitleBarOverlay === 'function') {
     mainWindow.setTitleBarOverlay(overlay)
@@ -176,6 +192,7 @@ const asyncHandlers: Record<string, AsyncFn> = {
   enableAutoRun,
   disableAutoRun,
   // Config
+  getRendererBootstrapState,
   getAppConfig,
   patchAppConfig,
   getControledMihomoConfig,
@@ -228,6 +245,7 @@ const asyncHandlers: Record<string, AsyncFn> = {
 
 const syncHandlers: Record<string, SyncFn> = {
   resetAppConfig,
+  isCoreReady,
   getFilePath,
   openFile,
   getInterfaces,

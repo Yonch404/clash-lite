@@ -76,12 +76,25 @@ let child: ChildProcess | null = null
 let retry = 10
 let isRestarting = false
 let coreLaunchMode: 'local' | 'windows-elevated-task' | 'linux-elevated-helper' | null = null
+let coreReady = false
 
 // 文件监听器
 let coreWatcher: FSWatcher | null = null
 
 function hasCoreProcess(): boolean {
   return Boolean(child && !child.killed && child.exitCode === null && child.signalCode === null)
+}
+
+export function isCoreReady(): boolean {
+  return coreReady
+}
+
+function setCoreReady(ready: boolean): void {
+  if (coreReady === ready) return
+  coreReady = ready
+  if (ready) {
+    mainWindow?.webContents.send('core-started')
+  }
 }
 
 // 初始化核心文件监听
@@ -535,6 +548,7 @@ async function startMihomoRuntimeServices(config: CoreConfig): Promise<void> {
   await startMihomoMemory()
   await startSubscribedMihomoStreams()
   retry = 10
+  setCoreReady(true)
 }
 
 function createTimedProviderReadyPromise(): Promise<void> {
@@ -665,6 +679,7 @@ function setupCoreListeners(
 
   proc.on('close', async (code, signal) => {
     managerLogger.info(`Core closed, code: ${code}, signal: ${signal}`)
+    setCoreReady(false)
 
     if (child === proc) {
       child = null
@@ -767,6 +782,7 @@ export async function startCore(detached = false, skipStop = false): Promise<Pro
 // 停止核心
 export async function stopCore(force = false): Promise<void> {
   void force
+  setCoreReady(false)
 
   if (coreLaunchMode === 'windows-elevated-task') {
     await stopWindowsElevatedCore()

@@ -37,6 +37,7 @@ interface IpcApi {
   enableAutoRun: () => Promise<void>
   disableAutoRun: () => Promise<void>
   // Config
+  getRendererBootstrapState: () => Promise<IRendererBootstrapState>
   getAppConfig: (force?: boolean) => Promise<IAppConfig>
   patchAppConfig: (patch: Partial<IAppConfig>) => Promise<void>
   getControledMihomoConfig: (force?: boolean) => Promise<Partial<IMihomoConfig>>
@@ -64,6 +65,7 @@ interface IpcApi {
   readImageFileDataURL: (filePath: string) => Promise<string>
   openFile: (type: 'profile', id: string) => Promise<void>
   // Core
+  isCoreReady: () => Promise<boolean>
   restartCore: () => Promise<void>
   mihomoHotReloadConfig: () => Promise<void>
   startMonitor: () => Promise<void>
@@ -134,6 +136,7 @@ export const {
   enableAutoRun,
   disableAutoRun,
   // Config
+  getRendererBootstrapState,
   getAppConfig,
   patchAppConfig,
   getControledMihomoConfig,
@@ -161,6 +164,7 @@ export const {
   readImageFileDataURL,
   openFile,
   // Core
+  isCoreReady,
   restartCore,
   mihomoHotReloadConfig,
   startMonitor,

@@ -25,6 +25,7 @@ const validInvokeChannels = [
   'enableAutoRun',
   'disableAutoRun',
   // Config
+  'getRendererBootstrapState',
   'getAppConfig',
   'patchAppConfig',
   'getControledMihomoConfig',
@@ -52,6 +53,7 @@ const validInvokeChannels = [
   'readImageFileDataURL',
   'openFile',
   // Core
+  'isCoreReady',
   'restartCore',
   'mihomoHotReloadConfig',
   'startMonitor',
@@ -102,6 +104,7 @@ const validListenChannels = [
   'controledMihomoConfigUpdated',
   'profileConfigUpdated',
   'groupsUpdated',
+  'core-started',
   'updateDownloadProgress'
 ] as const
 

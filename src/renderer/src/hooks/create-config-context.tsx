@@ -14,12 +14,20 @@ interface CreateConfigContextOptions<T> {
   ipcEvent: string
 }
 
+interface ConfigProviderProps<T> {
+  children: ReactNode
+  initialConfig?: T
+}
+
 export function createConfigContext<T>(options: CreateConfigContextOptions<T>) {
   const { swrKey, fetcher, ipcEvent } = options
   const Context = createContext<ConfigContextValue<T> | undefined>(undefined)
 
-  const Provider: React.FC<{ children: ReactNode }> = ({ children }) => {
-    const { data: config, mutate } = useSWR(swrKey, fetcher)
+  const Provider: React.FC<ConfigProviderProps<T>> = ({ children, initialConfig }) => {
+    const { data: config, mutate } = useSWR(swrKey, fetcher, {
+      fallbackData: initialConfig,
+      revalidateOnMount: initialConfig === undefined
+    })
 
     useEffect(() => {
       const handler = (): void => {
