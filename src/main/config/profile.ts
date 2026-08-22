@@ -1,7 +1,8 @@
-import { access, readFile, rm, writeFile } from 'fs/promises'
+import { access, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { constants, existsSync } from 'fs'
 import { execFile } from 'child_process'
-import { isAbsolute, relative, resolve } from 'path'
+import { isAbsolute, join, relative, resolve } from 'path'
+import { tmpdir } from 'os'
 import { promisify } from 'util'
 import { app } from 'electron'
 import i18next from 'i18next'
@@ -9,7 +10,7 @@ import * as chromeRequest from '../utils/chromeRequest'
 import { parse, stringify } from '../utils/yaml'
 import { defaultProfile } from '../utils/template'
 import { mihomoHotReloadConfig } from '../core/mihomoApi'
-import { restartCore } from '../core/manager'
+import { checkProfileConfig, restartCore } from '../core/manager'
 import { generateProfile } from '../core/factory'
 import { addProfileUpdater, removeProfileUpdater } from '../core/profileUpdater'
 import { mihomoProfileWorkDir, mihomoWorkDir, profileConfigPath, profilePath } from '../utils/dirs'
@@ -390,6 +391,7 @@ export async function createProfile(item: Partial<IProfileItem>): Promise<IProfi
         newItem.extra = parseSubinfo(headers['subscription-userinfo'])
       }
 
+      await validateRemoteProfileCandidate(id, data)
       await setProfileStr(id, data)
       subscriptionStored = true
       return newItem
@@ -412,6 +414,24 @@ export async function createProfile(item: Partial<IProfileItem>): Promise<IProfi
     return await promise
   } finally {
     inflightRemoteFetches.delete(dedupKey)
+  }
+}
+
+async function validateRemoteProfileCandidate(id: string, content: string): Promise<void> {
+  const candidateDir = await mkdtemp(join(tmpdir(), 'clash-lite-profile-'))
+  const candidatePath = join(candidateDir, 'config.yaml')
+
+  try {
+    const baseProfile = parseProfileContent(id, content)
+    await generateProfile({
+      profileId: id,
+      baseProfile,
+      outputPath: candidatePath,
+      updateRuntimeConfig: false
+    })
+    await checkProfileConfig(candidatePath)
+  } finally {
+    await rm(candidateDir, { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -446,7 +466,11 @@ export async function setProfileStr(id: string, content: string): Promise<void> 
 }
 
 export async function getProfile(id: string | undefined): Promise<IMihomoConfig> {
-  const profile = await getProfileStr(id)
+  return parseProfileContent(id, await getProfileStr(id))
+}
+
+export function parseProfileContent(id: string | undefined, content: string): IMihomoConfig {
+  const profile = content
 
   // 检测是否为 HTML 内容（订阅返回错误页面）
   const trimmed = profile.trim()

@@ -894,16 +894,20 @@ async function checkProfile(
   core: string = 'mihomo',
   diffWorkDir: boolean = false
 ): Promise<void> {
+  await checkProfileConfig(
+    diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work'),
+    core
+  )
+}
+
+export async function checkProfileConfig(
+  configPath: string,
+  core: string = 'mihomo'
+): Promise<void> {
   const corePath = mihomoCorePath(core)
 
   try {
-    await execFilePromise(corePath, [
-      '-t',
-      '-f',
-      diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work'),
-      '-d',
-      mihomoTestDir()
-    ])
+    await execFilePromise(corePath, ['-t', '-f', configPath, '-d', mihomoTestDir()])
   } catch (error) {
     managerLogger.error('Profile check failed', error)
 

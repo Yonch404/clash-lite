@@ -18,6 +18,13 @@ const CONTROLLED_CONFIG_KEYS: (keyof IMihomoConfig)[] = ['mode', 'mixed-port', '
 let runtimeConfigStr: string = ''
 let runtimeConfig: IMihomoConfig = {} as IMihomoConfig
 
+interface GenerateProfileOptions {
+  profileId?: string
+  baseProfile?: IMihomoConfig
+  outputPath?: string
+  updateRuntimeConfig?: boolean
+}
+
 function pickRuntimeControlledConfig(config: Partial<IMihomoConfig>): Partial<IMihomoConfig> {
   const picked: Partial<IMihomoConfig> = {}
 
@@ -87,12 +94,15 @@ function injectSubscriptionDirectRules(
   profile.rules = mergeUniqueStrings(directRules, currentRules) as never
 }
 
-export async function generateProfile(): Promise<string | undefined> {
+export async function generateProfile(
+  options: GenerateProfileOptions = {}
+): Promise<string | undefined> {
   // 读取最新的配置
   const profileConfig = await getProfileConfig(true)
   const { current } = profileConfig
+  const profileId = options.profileId ?? current
   const { diffWorkDir = false } = await getAppConfig()
-  const baseProfile = await getProfile(current)
+  const baseProfile = options.baseProfile ?? (await getProfile(profileId))
   const profileUsable = hasUsableMihomoProfile(baseProfile)
   const controlledConfig = pickRuntimeControlledConfig(await getControledMihomoConfig())
   const profile = deepMerge(baseProfile, controlledConfig)
@@ -107,16 +117,20 @@ export async function generateProfile(): Promise<string | undefined> {
   if (!['silent', 'error', 'warning', 'info', 'debug'].includes(profile['log-level'])) {
     profile['log-level'] = 'warning'
   }
-  runtimeConfig = profile
-  runtimeConfigStr = stringify(profile)
-  if (diffWorkDir) {
-    await prepareProfileWorkDir(current)
+  const nextRuntimeConfigStr = stringify(profile)
+  if (diffWorkDir && options.outputPath === undefined) {
+    await prepareProfileWorkDir(profileId)
   }
   await writeFile(
-    diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work'),
-    runtimeConfigStr
+    options.outputPath ??
+      (diffWorkDir ? mihomoWorkConfigPath(profileId) : mihomoWorkConfigPath('work')),
+    nextRuntimeConfigStr
   )
-  return current
+  if (options.updateRuntimeConfig !== false) {
+    runtimeConfig = profile
+    runtimeConfigStr = nextRuntimeConfigStr
+  }
+  return profileId
 }
 
 async function prepareProfileWorkDir(current: string | undefined): Promise<void> {
