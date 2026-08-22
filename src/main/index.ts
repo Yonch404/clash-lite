@@ -24,6 +24,8 @@ import {
   setupAppLifecycle,
   getSystemLanguage
 } from './lifecycle'
+import { removeLegacySingBoxArtifacts } from './upgradePatches/removeLegacySingBoxArtifacts'
+import { dataDir } from './utils/dirs'
 
 const mainLogger = createLogger('Main')
 
@@ -145,6 +147,19 @@ if (isWindowsCoreHelperProcess()) {
     await Promise.all(uiTasks)
     void runtimeInitPromise
     await Promise.all([coreStartPromise, monitorPromise])
+
+    void removeLegacySingBoxArtifacts(dataDir())
+      .then((removed) => {
+        if (removed.length > 0) {
+          mainLogger.info(`Removed legacy sing-box artifacts: ${removed.join(', ')}`)
+        }
+      })
+      .catch((error) => {
+        mainLogger.warn(
+          'Failed to remove legacy sing-box artifacts; will retry next startup',
+          error
+        )
+      })
 
     app.on('activate', () => {
       showMainWindow()
