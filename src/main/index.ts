@@ -12,6 +12,7 @@ import {
 import { isWindowsCoreHelperProcess, runWindowsCoreHelper } from './core/windowsElevated'
 import { createTray } from './resolve/tray'
 import { init, initBasic, safeShowErrorBox } from './utils/init'
+import { initCoreUpdates } from './core/updater'
 import { initProfileUpdater } from './core/profileUpdater'
 import { startMonitor } from './resolve/trafficMonitor'
 import { createLogger } from './utils/logger'
@@ -114,6 +115,7 @@ if (isWindowsCoreHelperProcess()) {
 
     await initPromise
 
+    initCoreUpdates()
     registerIpcMainHandlers()
 
     const createWindowPromise = createWindow()

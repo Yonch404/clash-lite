@@ -1,5 +1,6 @@
 import { readFile } from 'fs/promises'
 import { existsSync } from 'fs'
+import { withStableCore } from '../core/updater/operations'
 import { atomicWrite, createQueue, withConfigLock } from '../utils/configWrite'
 import { controledMihomoConfigPath } from '../utils/dirs'
 import { parse, stringify } from '../utils/yaml'
@@ -76,43 +77,45 @@ export async function getControledMihomoConfig(force = false): Promise<Partial<I
 }
 
 export async function patchControledMihomoConfig(patch: Partial<IMihomoConfig>): Promise<void> {
-  await controledMihomoWriteQueue(async () => {
-    patch = pickControledMihomoConfig(patch)
+  return withStableCore(async () => {
+    await controledMihomoWriteQueue(async () => {
+      patch = pickControledMihomoConfig(patch)
 
-    if (
-      'mixed-port' in patch &&
-      (typeof patch['mixed-port'] !== 'number' || Number.isNaN(patch['mixed-port']))
-    ) {
-      delete patch['mixed-port']
-    }
+      if (
+        'mixed-port' in patch &&
+        (typeof patch['mixed-port'] !== 'number' || Number.isNaN(patch['mixed-port']))
+      ) {
+        delete patch['mixed-port']
+      }
 
-    await withConfigLock(async () => {
-      const previous = await getControledMihomoConfig()
-      const next = normalizeControledMihomoConfig(deepMerge(structuredClone(previous), patch))
-      const file = controledMihomoConfigPath()
-      await atomicWrite(file, stringify(next))
+      await withConfigLock(async () => {
+        const previous = await getControledMihomoConfig()
+        const next = normalizeControledMihomoConfig(deepMerge(structuredClone(previous), patch))
+        const file = controledMihomoConfigPath()
+        await atomicWrite(file, stringify(next))
+        try {
+          await generateProfile({ controlledConfig: next })
+          controledMihomoConfig = next
+        } catch (error) {
+          await atomicWrite(file, stringify(previous))
+          throw error
+        }
+      })
+
+      // 优先对运行中内核进行热更新，避免无意义重启
       try {
-        await generateProfile({ controlledConfig: next })
-        controledMihomoConfig = next
+        if (Object.keys(patch).length > 0) {
+          await patchMihomoConfig(patch)
+        }
+        if ('log-level' in patch) {
+          await restartMihomoLogs()
+        }
       } catch (error) {
-        await atomicWrite(file, stringify(previous))
-        throw error
+        controledMihomoLogger.warn(
+          'Hot patch /configs failed, changes will apply on next restart',
+          error
+        )
       }
     })
-
-    // 优先对运行中内核进行热更新，避免无意义重启
-    try {
-      if (Object.keys(patch).length > 0) {
-        await patchMihomoConfig(patch)
-      }
-      if ('log-level' in patch) {
-        await restartMihomoLogs()
-      }
-    } catch (error) {
-      controledMihomoLogger.warn(
-        'Hot patch /configs failed, changes will apply on next restart',
-        error
-      )
-    }
   })
 }

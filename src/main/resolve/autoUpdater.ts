@@ -10,6 +10,7 @@ import { mainWindow } from '../window'
 import { appLogger } from '../utils/logger'
 import { dataDir, exeDir, exePath, isPortable, resourcesFilesDir } from '../utils/dirs'
 import { getControledMihomoConfig } from '../config'
+import { withStableCore } from '../core/updater/operations'
 import { checkAdminPrivileges } from '../core/manager'
 import { parse } from '../utils/yaml'
 import * as chromeRequest from '../utils/chromeRequest'
@@ -151,7 +152,7 @@ function compareVersions(a: string, b: string): number {
 let pendingUpdate: Promise<void> | undefined
 
 export function downloadAndInstallUpdate(version: string): Promise<void> {
-  return (pendingUpdate ??= installUpdate(version).finally(() => {
+  return (pendingUpdate ??= withStableCore(() => installUpdate(version)).finally(() => {
     pendingUpdate = undefined
   }))
 }

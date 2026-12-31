@@ -6,6 +6,7 @@ import { tmpdir } from 'os'
 import { promisify } from 'util'
 import { app } from 'electron'
 import i18next from 'i18next'
+import { withStableCore } from '../core/updater/operations'
 import * as chromeRequest from '../utils/chromeRequest'
 import { atomicWrite, createQueue, withConfigLock } from '../utils/configWrite'
 import { parse, stringify } from '../utils/yaml'
@@ -120,25 +121,27 @@ export async function getProfileItem(id: string | undefined): Promise<IProfileIt
 }
 
 export async function changeCurrentProfile(id: string): Promise<void> {
-  // 使用队列确保 profile 切换串行执行，避免竞态条件
-  await changeProfileQueue(async () => {
-    const { current } = await getProfileConfig()
-    if (current === id) return
+  return withStableCore(async () => {
+    // 使用队列确保 profile 切换串行执行，避免竞态条件
+    await changeProfileQueue(async () => {
+      const { current } = await getProfileConfig()
+      if (current === id) return
 
-    try {
-      await updateProfileConfig((config) => {
-        config.current = id
-        return config
-      })
-      await restartCore()
-    } catch (e) {
-      // 回滚配置
-      await updateProfileConfig((config) => {
-        config.current = current
-        return config
-      })
-      throw e
-    }
+      try {
+        await updateProfileConfig((config) => {
+          config.current = id
+          return config
+        })
+        await restartCore()
+      } catch (e) {
+        // 回滚配置
+        await updateProfileConfig((config) => {
+          config.current = current
+          return config
+        })
+        throw e
+      }
+    })
   })
 }
 
@@ -154,76 +157,80 @@ export async function updateProfileItem(item: IProfileItem): Promise<void> {
 }
 
 export async function addProfileItem(item: Partial<IProfileItem>): Promise<void> {
-  const newItem = await createProfile(item)
-  let shouldChangeCurrent = false
-  let newProfileIsCurrentAfterUpdate = false
-  await updateProfileConfig((config) => {
-    const existingIndex = config.items.findIndex((i) => i.id === newItem.id)
-    if (existingIndex !== -1) {
-      config.items[existingIndex] = newItem
-    } else {
-      config.items.push(newItem)
-    }
-    if (!config.current) {
-      shouldChangeCurrent = true
-      newProfileIsCurrentAfterUpdate = true
-    }
-    return config
-  })
+  return withStableCore(async () => {
+    const newItem = await createProfile(item)
+    let shouldChangeCurrent = false
+    let newProfileIsCurrentAfterUpdate = false
+    await updateProfileConfig((config) => {
+      const existingIndex = config.items.findIndex((i) => i.id === newItem.id)
+      if (existingIndex !== -1) {
+        config.items[existingIndex] = newItem
+      } else {
+        config.items.push(newItem)
+      }
+      if (!config.current) {
+        shouldChangeCurrent = true
+        newProfileIsCurrentAfterUpdate = true
+      }
+      return config
+    })
 
-  // If the new profile will become the current profile, ensure generateProfile is called
-  // to prepare working directory before restarting core
-  if (newProfileIsCurrentAfterUpdate) {
-    const { diffWorkDir } = await getAppConfig()
-    if (diffWorkDir) {
-      try {
-        await generateProfile()
-      } catch (error) {
-        profileLogger.warn('Failed to generate profile for new subscription', error)
+    // If the new profile will become the current profile, ensure generateProfile is called
+    // to prepare working directory before restarting core
+    if (newProfileIsCurrentAfterUpdate) {
+      const { diffWorkDir } = await getAppConfig()
+      if (diffWorkDir) {
+        try {
+          await generateProfile()
+        } catch (error) {
+          profileLogger.warn('Failed to generate profile for new subscription', error)
+        }
       }
     }
-  }
 
-  if (shouldChangeCurrent) {
-    await changeCurrentProfile(newItem.id)
-  }
-  await addProfileUpdater(newItem)
+    if (shouldChangeCurrent) {
+      await changeCurrentProfile(newItem.id)
+    }
+    await addProfileUpdater(newItem)
+  })
 }
 
 export async function removeProfileItem(id: string): Promise<void> {
-  await removeProfileUpdater(id)
+  return withStableCore(async () => {
+    await removeProfileUpdater(id)
 
-  let shouldRestart = false
-  let shouldReloadDirectRules = false
-  await updateProfileConfig((config) => {
-    const removedItem = config.items.find((item) => item.id === id)
-    shouldReloadDirectRules = Boolean(
-      removedItem?.type === 'remote' &&
-      !removedItem.useProxy &&
-      removedItem.url &&
-      getSubscriptionDirectTarget(removedItem.url)
-    )
-    config.items = config.items?.filter((item) => item.id !== id)
-    if (config.current === id) {
-      shouldRestart = true
-      config.current = config.items.length > 0 ? config.items[0].id : undefined
+    let shouldRestart = false
+    let shouldReloadDirectRules = false
+    await updateProfileConfig((config) => {
+      const removedItem = config.items.find((item) => item.id === id)
+      shouldReloadDirectRules = Boolean(
+        removedItem?.type === 'remote' &&
+        !removedItem.useProxy &&
+        removedItem.url &&
+        getSubscriptionDirectTarget(removedItem.url)
+      )
+      config.items = config.items?.filter((item) => item.id !== id)
+      if (config.current === id) {
+        shouldRestart = true
+        config.current = config.items.length > 0 ? config.items[0].id : undefined
+      }
+      return config
+    })
+
+    if (existsSync(profilePath(id))) {
+      await withConfigLock(() => rm(profilePath(id)))
     }
-    return config
+    if (shouldRestart) {
+      await restartCore()
+    } else if (shouldReloadDirectRules) {
+      try {
+        await mihomoHotReloadConfig()
+      } catch (error) {
+        profileLogger.warn('Failed to refresh subscription direct rule after removal', error)
+      }
+    }
+    await removeProfileWorkDir(id)
   })
-
-  if (existsSync(profilePath(id))) {
-    await withConfigLock(() => rm(profilePath(id)))
-  }
-  if (shouldRestart) {
-    await restartCore()
-  } else if (shouldReloadDirectRules) {
-    try {
-      await mihomoHotReloadConfig()
-    } catch (error) {
-      profileLogger.warn('Failed to refresh subscription direct rule after removal', error)
-    }
-  }
-  await removeProfileWorkDir(id)
 }
 
 export async function getCurrentProfileItem(): Promise<IProfileItem> {
@@ -431,28 +438,30 @@ export async function getProfileStr(id: string | undefined): Promise<string> {
 }
 
 export async function setProfileStr(id: string, content: string): Promise<void> {
-  // 读取最新的配置
-  const { current } = await withConfigLock(async () => {
-    const config = await getProfileConfig(true)
-    await atomicWrite(profilePath(id), content)
-    return config
-  })
-  if (current === id) {
-    try {
-      await mihomoHotReloadConfig()
-      profileLogger.info('Config reloaded successfully')
-    } catch (error) {
-      profileLogger.error('Failed to reload config', error)
+  return withStableCore(async () => {
+    // 读取最新的配置
+    const { current } = await withConfigLock(async () => {
+      const config = await getProfileConfig(true)
+      await atomicWrite(profilePath(id), content)
+      return config
+    })
+    if (current === id) {
       try {
-        profileLogger.info('Falling back to restart core')
-        await restartCore()
-        profileLogger.info('Core restarted successfully')
-      } catch (restartError) {
-        profileLogger.error('Failed to restart core', restartError)
-        throw restartError
+        await mihomoHotReloadConfig()
+        profileLogger.info('Config reloaded successfully')
+      } catch (error) {
+        profileLogger.error('Failed to reload config', error)
+        try {
+          profileLogger.info('Falling back to restart core')
+          await restartCore()
+          profileLogger.info('Core restarted successfully')
+        } catch (restartError) {
+          profileLogger.error('Failed to restart core', restartError)
+          throw restartError
+        }
       }
     }
-  }
+  })
 }
 
 export async function getProfile(id: string | undefined): Promise<IMihomoConfig> {

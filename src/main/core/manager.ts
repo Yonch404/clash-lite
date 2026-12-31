@@ -80,6 +80,12 @@ let child: ChildProcess | null = null
 let retry = 10
 let coreLaunchMode: 'local' | 'windows-elevated-task' | 'linux-elevated-helper' | null = null
 let coreReady = false
+let readySince = 0
+
+export function coreReadySince(): number {
+  return readySince
+}
+
 let activeConfig: CoreConfig | undefined
 let pendingUpgrade: Promise<void> | undefined
 let upgradeController: AbortController | undefined
@@ -158,7 +164,9 @@ export function isCoreReady(): boolean {
 function setCoreReady(ready: boolean): void {
   if (coreReady === ready) return
   coreReady = ready
+  readySince = ready ? Date.now() : 0
   if (ready) {
+    ipcMain.emit('core-ready')
     mainWindow?.webContents.send('core-started')
   }
 }
@@ -950,6 +958,7 @@ setStopCoreBeforeAdminRestart(stopCore)
 
 export function restartCore(forceStop = false): Promise<void> {
   ensureNotShuttingDown()
+  if (pendingUpgrade && !forceStop) return pendingUpgrade
   if (pendingRestart) return pendingRestart
 
   const maxRetries = 3

@@ -7,6 +7,7 @@ import { calcTraffic } from '../utils/calc'
 import { createLogger } from '../utils/logger'
 import { mihomoWorkConfigPath } from '../utils/dirs'
 import { generateProfile, getRuntimeConfig } from './factory'
+import { withStableCore } from './updater/operations'
 import { coreTraffic } from './updater/traffic'
 import { getMihomoIpcPath } from './manager'
 import { getWindowsControllerEndpoint } from './windowsElevated'
@@ -501,17 +502,18 @@ export async function requestMihomoUpgrade(
   await instance.post('/upgrade?channel=release', undefined, { timeout: 120000, signal })
 }
 
-export const mihomoHotReloadConfig = async (): Promise<void> => {
-  invalidateVisibleMihomoGroupsDataCache()
-  mihomoApiLogger.info('mihomoHotReloadConfig called')
-  const current = await generateProfile()
-  const { diffWorkDir = false } = await getAppConfig()
-  const configPath = diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work')
-  mihomoApiLogger.info(`hot reload config path: ${configPath}`)
-  const instance = await getAxios()
-  await instance.put('/configs?force=true', { path: configPath })
-  mihomoApiLogger.info('hot reload config completed')
-}
+export const mihomoHotReloadConfig = async (): Promise<void> =>
+  withStableCore(async () => {
+    invalidateVisibleMihomoGroupsDataCache()
+    mihomoApiLogger.info('mihomoHotReloadConfig called')
+    const current = await generateProfile()
+    const { diffWorkDir = false } = await getAppConfig()
+    const configPath = diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work')
+    mihomoApiLogger.info(`hot reload config path: ${configPath}`)
+    const instance = await getAxios()
+    await instance.put('/configs?force=true', { path: configPath })
+    mihomoApiLogger.info('hot reload config completed')
+  })
 
 export const startMihomoTraffic = async (): Promise<void> => {
   trafficRetry = MAX_RETRY

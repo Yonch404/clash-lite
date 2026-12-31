@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import AdmZip from 'adm-zip'
 import { dialog } from 'electron'
 import i18next from 'i18next'
+import { withStableCore } from '../core/updater/operations'
 import { withConfigLock } from '../utils/configWrite'
 import { profileFilename, restoreBackup } from '../utils/backupFiles'
 import { getAppConfig, getProfileConfig, getControledMihomoConfig } from '../config'
@@ -57,27 +58,29 @@ export async function exportLocalBackup(): Promise<boolean> {
 }
 
 export async function importLocalBackup(): Promise<boolean> {
-  const result = await dialog.showOpenDialog({
-    title: i18next.t('localBackup.import.title'),
-    filters: [
-      { name: 'ZIP Files', extensions: ['zip'] },
-      { name: 'All Files', extensions: ['*'] }
-    ],
-    properties: ['openFile']
-  })
-
-  if (!result.canceled && result.filePaths.length > 0) {
-    const filePath = result.filePaths[0]
-    await withConfigLock(async () => {
-      await restoreBackup(filePath, dataDir())
-      await Promise.all([
-        getAppConfig(true),
-        getProfileConfig(true),
-        getControledMihomoConfig(true)
-      ])
+  return withStableCore(async () => {
+    const result = await dialog.showOpenDialog({
+      title: i18next.t('localBackup.import.title'),
+      filters: [
+        { name: 'ZIP Files', extensions: ['zip'] },
+        { name: 'All Files', extensions: ['*'] }
+      ],
+      properties: ['openFile']
     })
-    await systemLogger.info(`Local backup imported from: ${filePath}`)
-    return true
-  }
-  return false
+
+    if (!result.canceled && result.filePaths.length > 0) {
+      const filePath = result.filePaths[0]
+      await withConfigLock(async () => {
+        await restoreBackup(filePath, dataDir())
+        await Promise.all([
+          getAppConfig(true),
+          getProfileConfig(true),
+          getControledMihomoConfig(true)
+        ])
+      })
+      await systemLogger.info(`Local backup imported from: ${filePath}`)
+      return true
+    }
+    return false
+  })
 }
