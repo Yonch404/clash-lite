@@ -20,19 +20,9 @@ const runners = [
 
 const checks = [
   {
-    name: 'Format Check',
-    command: 'run format:check',
-    help: 'Formatting issues were reported above. Review the listed files and fix them before committing again.'
-  },
-  {
-    name: 'Lint Check',
-    command: 'run lint:check',
-    help: 'Lint errors were reported above. Review them and fix the affected code before committing again.'
-  },
-  {
-    name: 'Type Check',
-    command: 'run typecheck',
-    help: 'Type errors were reported above. Review them and fix the affected code before committing again.'
+    name: 'Project review',
+    command: 'run review',
+    help: 'Resolve the errors reported by pnpm run review before committing again.'
   }
 ]
 

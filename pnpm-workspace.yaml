@@ -1,3 +1,5 @@
+verifyDepsBeforeRun: false
+
 allowBuilds:
   '@heroui/shared-utils': true
   electron: true

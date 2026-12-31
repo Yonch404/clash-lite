@@ -49,6 +49,7 @@
     "@electron-toolkit/eslint-config-prettier": "^3.0.0",
     "@electron-toolkit/eslint-config-ts": "^3.1.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
+    "@eslint/js": "9.39.4",
     "@heroui/react": "2.8.10",
     "@heroui/system": "2.4.28",
     "@heroui/theme": "2.4.26",
