@@ -1,6 +1,6 @@
 import { ChildProcess, execFile, spawn } from 'child_process'
 import { randomBytes } from 'crypto'
-import { existsSync } from 'fs'
+import { existsSync, watch } from 'fs'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
 import os from 'os'
 import path from 'path'
@@ -9,6 +9,10 @@ import { app, dialog } from 'electron'
 import i18next from 'i18next'
 import {
   dataDir,
+  mihomoCorePath,
+  mihomoCoreDir,
+  mihomoWorkDir,
+  coreLogPath,
   exePath,
   windowsControllerSecretPath,
   windowsCoreHelperPidPath,
@@ -16,6 +20,8 @@ import {
 } from '../utils/dirs'
 import { createCappedLogWritableStream } from '../utils/logFile'
 import { managerLogger } from '../utils/logger'
+import { stopWindowsSuccessor } from './updater/windowsProcess'
+import { restoreBackup, fingerprint } from './updater/recovery'
 import { checkAdminPrivileges } from './admin'
 
 const execFilePromise = promisify(execFile)
@@ -27,7 +33,8 @@ const CORE_HELPER_ARG = '--clash-lite-core-helper'
 const ADMIN_RESTART_ARG = '--admin-restart-for-tun'
 
 export interface WindowsCoreHelperRequest {
-  corePath: string
+  maintenance?: boolean
+  restoreHash?: string
   workDir: string
   controllerHost: string
   controllerPort: number
@@ -200,7 +207,7 @@ async function queryTaskXml(): Promise<string | null> {
   }
 }
 
-async function isTaskCurrent(): Promise<boolean> {
+export async function isTaskCurrent(): Promise<boolean> {
   const taskXml = await queryTaskXml()
   if (!taskXml) return false
 
@@ -316,31 +323,35 @@ export async function startWindowsElevatedCore(request: WindowsCoreHelperRequest
   })
 }
 
+export async function restoreWindowsCore(hash: string): Promise<void> {
+  if (!(await isTaskCurrent())) throw new Error('Windows core helper unavailable')
+  const request = { restoreHash: hash, createdAt: Date.now() }
+  await writeFile(windowsCoreHelperRequestPath(), JSON.stringify(request), 'utf8')
+  await execFilePromise('schtasks.exe', ['/run', '/tn', WINDOWS_CORE_TASK_NAME], {
+    windowsHide: true
+  })
+  for (let n = 0; n < 80; n++) {
+    await new Promise((resolve) => setTimeout(resolve, 125))
+    if ((await fingerprint(mihomoCorePath('mihomo')).catch(() => '')) === hash) return
+  }
+  throw new Error('Windows core recovery timed out')
+}
+
 export async function stopWindowsElevatedCore(): Promise<void> {
   if (process.platform !== 'win32') return
 
+  const pidFile = windowsCoreHelperPidPath()
+  if (existsSync(pidFile)) {
+    // Ask the task to stop its own process first, including a native successor.
+    await rm(pidFile, { force: true })
+    for (let n = 0; n < 20 && existsSync(pidFile + '.active'); n++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
   await execFilePromise('schtasks.exe', ['/end', '/tn', WINDOWS_CORE_TASK_NAME], {
     windowsHide: true
-  }).catch(() => {
-    // The task may be absent or already stopped.
-  })
-
-  try {
-    if (existsSync(windowsCoreHelperPidPath())) {
-      const pid = Number((await readFile(windowsCoreHelperPidPath(), 'utf8')).trim())
-      if (Number.isFinite(pid) && pid > 0 && pid !== process.pid) {
-        await execFilePromise('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
-          windowsHide: true
-        }).catch(() => {
-          // Non-admin callers may not be allowed to kill an elevated task process directly.
-        })
-      }
-    }
-  } catch (error) {
-    managerLogger.warn('Failed to stop Windows elevated core helper by pid', error)
-  } finally {
-    await rm(windowsCoreHelperPidPath(), { force: true }).catch(() => {})
-  }
+  }).catch(() => {})
+  await rm(pidFile + '.active', { force: true })
 }
 
 async function readHelperRequest(): Promise<WindowsCoreHelperRequest> {
@@ -365,18 +376,42 @@ function stopChildProcess(child: ChildProcess | null): void {
 export async function runWindowsCoreHelper(): Promise<void> {
   await managerLogger.info('Windows core helper started')
   const request = await readHelperRequest()
-  await writeFile(windowsCoreHelperPidPath(), String(process.pid), 'utf8')
+  const core = mihomoCorePath('mihomo')
+  if (!Number.isFinite(request.createdAt) || Math.abs(Date.now() - request.createdAt) > 60000)
+    throw new Error('Expired core request')
+  if (request.restoreHash !== undefined) {
+    await restoreBackup(core, request.restoreHash)
+    app.exit(0)
+    return
+  }
+  if (
+    request.controllerHost !== WINDOWS_CONTROLLER_HOST ||
+    !Number.isInteger(request.controllerPort) ||
+    request.controllerPort < 1024 ||
+    request.controllerPort > 65535 ||
+    !/^[a-f0-9]{64}$/u.test(request.secret)
+  )
+    throw new Error('Invalid controller')
+  const relative = path.relative(mihomoWorkDir(), request.workDir)
+  if (relative.startsWith('..') || path.isAbsolute(relative))
+    throw new Error('Invalid work directory')
+  const pidFile = windowsCoreHelperPidPath()
+  await writeFile(pidFile, String(process.pid), 'utf8')
+  await writeFile(pidFile + '.active', '1', 'utf8')
 
   const args = [
     '-d',
-    request.workDir,
+    request.maintenance ? path.join(mihomoCoreDir(), 'maintenance') : request.workDir,
+    ...(request.maintenance
+      ? ['-config', Buffer.from('mode: direct\nlog-level: silent').toString('base64')]
+      : []),
     '-ext-ctl',
     `${request.controllerHost}:${request.controllerPort}`,
     '-secret',
     request.secret
   ]
 
-  const child = spawn(request.corePath, args, {
+  const child = spawn(core, args, {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe']
   })
@@ -396,8 +431,8 @@ export async function runWindowsCoreHelper(): Promise<void> {
     }
   }
 
-  const stdout = createCappedLogWritableStream(request.logPath)
-  const stderr = createCappedLogWritableStream(request.logPath)
+  const stdout = createCappedLogWritableStream(coreLogPath)
+  const stderr = createCappedLogWritableStream(coreLogPath)
   child.stdout?.pipe(stdout)
   child.stderr?.pipe(stderr)
 
@@ -410,8 +445,27 @@ export async function runWindowsCoreHelper(): Promise<void> {
   process.once('exit', shutdown)
   app.once('before-quit', shutdown)
 
-  child.once('exit', async (code) => {
-    await rm(windowsCoreHelperPidPath(), { force: true }).catch(() => {})
+  const watchdog = request.maintenance
+    ? setTimeout(() => {
+        void rm(pidFile, { force: true })
+      }, 160000)
+    : undefined
+  const watcher = watch(dataDir(), () => {
+    if (existsSync(pidFile)) return
+    watcher.close()
+    if (child.exitCode === null) shutdown()
+    else
+      void stopWindowsSuccessor(
+        core,
+        request.controllerHost + ':' + request.controllerPort,
+        request.secret
+      ).catch((e) => managerLogger.warn('Successor cleanup failed', e))
+  })
+  child.once('close', async (code) => {
+    clearTimeout(watchdog)
+    watcher.close()
+    await rm(pidFile, { force: true }).catch(() => {})
+    await rm(pidFile + '.active', { force: true }).catch(() => {})
     app.exit(code ?? 0)
   })
 }

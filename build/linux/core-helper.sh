@@ -281,6 +281,45 @@ process_request() {
   controller_port=$(get_field CONTROLLER_PORT "$request_file")
 
   case "$command" in
+    maintenance)
+      # Isolated native upgrade endpoint for a read-only installation without TUN.
+      # Neither the executable nor the configuration can be supplied by the caller.
+      if ! is_number "$controller_port" || [ "$controller_port" -lt 1024 ] || [ "$controller_port" -gt 65535 ] ||
+         ! printf '%s' "$secret" | grep -Eq '^[0-9a-f]{64}$' || [ -s "$STATE_DIR/core-$uid.pid" ]; then
+        write_status "$uid" "$gid" "$request_id" error "invalid maintenance request or core busy"
+      else
+        work="$STATE_DIR/maintenance-$uid"
+        mkdir -p "$work"
+        chmod 0700 "$work"
+        printf 'mode: direct\nlog-level: silent\n' > "$work/config.yaml"
+        nohup "$CORE_PATH" -d "$work" -ext-ctl "127.0.0.1:$controller_port" -secret "$secret" >/dev/null 2>&1 &
+        pid=$!
+        echo "$pid" > "$STATE_DIR/core-$uid.pid"
+        # Bound the lifetime if the desktop client exits during a download.
+        (sleep 160; if [ "$(cat "$STATE_DIR/core-$uid.pid" 2>/dev/null)" = "$pid" ] && is_owned_core_pid "$pid"; then
+          kill -TERM "$pid" 2>/dev/null || true
+          rm -f "$STATE_DIR/core-$uid.pid"
+        fi) </dev/null >/dev/null 2>&1 &
+        write_status "$uid" "$gid" "$request_id" ok "maintenance" "$pid"
+      fi
+      ;;
+    restore|capabilities)
+      hash=$(get_field HASH "$request_file")
+      backup="$RESOURCES_DIR/sidecar/meta-backup/mihomo"
+      if [ "$command" = restore ] && { [ -L "$RESOURCES_DIR/sidecar/meta-backup" ] ||
+          [ -L "$backup" ] || [ ! -f "$backup" ] || [ "$(stat -c '%u' "$backup")" != 0 ] ||
+          ! printf '%s' "$hash" | grep -Eq '^[0-9a-f]{64}$' ||
+          [ "$(sha256sum "$backup" | cut -d' ' -f1)" != "$hash" ] ||
+          ! mv -fT -- "$backup" "$CORE_PATH"; }; then
+        write_status "$uid" "$gid" "$request_id" error "invalid core backup"
+      elif [ ! -f "$CORE_PATH" ] || [ -L "$CORE_PATH" ] || [ "$(stat -c '%u' "$CORE_PATH")" != 0 ]; then
+        write_status "$uid" "$gid" "$request_id" error "invalid core"
+      elif command -v setcap >/dev/null 2>&1 && ! setcap 'cap_net_admin,cap_net_bind_service+ep' "$CORE_PATH"; then
+        write_status "$uid" "$gid" "$request_id" error "setcap failed"
+      else
+        write_status "$uid" "$gid" "$request_id" ok "done"
+      fi
+      ;;
     ping)
       write_status "$uid" "$gid" "$request_id" ok "pong"
       ;;

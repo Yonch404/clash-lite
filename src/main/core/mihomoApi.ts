@@ -490,8 +490,11 @@ export const mihomoGroupDelay = async (group: string, url?: string): Promise<IMi
 }
 
 // Only the lifecycle manager may issue a native upgrade. An HTTP 200 precedes the exec.
-export async function requestMihomoUpgrade(signal: AbortSignal): Promise<void> {
-  const instance = await getAxios()
+export async function requestMihomoUpgrade(
+  signal: AbortSignal,
+  worker?: AxiosInstance
+): Promise<void> {
+  const instance = worker ?? (await getAxios())
   await instance.post('/upgrade?channel=release', undefined, { timeout: 120000, signal })
 }
 

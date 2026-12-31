@@ -6,6 +6,7 @@ import path from 'path'
 import os from 'os'
 import { existsSync } from 'fs'
 import { app, ipcMain } from 'electron'
+import type { AxiosInstance } from 'axios'
 import { mainWindow, trustedRenderer } from '../window'
 import { getAppConfig, getControledMihomoConfig, hasUsableCurrentProfile } from '../config'
 import {
@@ -34,6 +35,7 @@ import {
   requestMihomoUpgrade,
   mihomoVersion
 } from './mihomoApi'
+import { checkBackup, fingerprint, journal, IncompatibleCore } from './updater/recovery'
 import { generateProfile } from './factory'
 import {
   ensureTunCorePrivilege,
@@ -789,7 +791,6 @@ async function startCoreInternal(
   if (config.useWindowsElevatedTask) {
     const [controllerHost, controllerPort] = config.controllerAddress.split(':')
     const request: WindowsCoreHelperRequest = {
-      corePath: config.corePath,
       workDir: config.workDir,
       controllerHost,
       controllerPort: Number(controllerPort),
@@ -877,6 +878,7 @@ export function startCore(detached = false, skipStop = false): Promise<Promise<v
 async function stopCoreProcessAndStreams(cancelStartup = true): Promise<void> {
   coreGeneration++
   setCoreReady(false)
+  const config = activeConfig
   activeConfig = undefined
 
   if (cancelStartup) {
@@ -890,7 +892,12 @@ async function stopCoreProcessAndStreams(cancelStartup = true): Promise<void> {
     await stopLinuxElevatedCore()
   } else if (child) {
     child.removeAllListeners()
-    child.kill('SIGINT')
+    if (process.platform === 'win32' && child.exitCode !== null && config?.controllerSecret) {
+      const { stopWindowsSuccessor } = await import('./updater/windowsProcess')
+      await stopWindowsSuccessor(config.corePath, config.controllerAddress, config.controllerSecret)
+    } else {
+      child.kill('SIGINT')
+    }
     child = null
   }
   coreLaunchMode = null
@@ -994,16 +1001,19 @@ export function canUpgradeCore(): boolean {
   return coreReady && coreLifecyclePhase === 'running' && !pendingRestart && !pendingUpgrade
 }
 
-async function awaitChangedVersion(previous: string, signal: AbortSignal): Promise<string> {
+async function awaitChangedVersion(
+  previous: string,
+  signal: AbortSignal,
+  worker?: AxiosInstance
+): Promise<string> {
   const deadline = Date.now() + 15000
   do {
     await delay(250, undefined, { signal })
     try {
-      const client = await getAxios()
-      const { version } = await client.get<never, IMihomoVersion>('/version', {
-        timeout: 1000,
-        signal
-      })
+      const options = { timeout: 1000, signal }
+      const { version } = worker
+        ? (await worker.get<IMihomoVersion>('/version', options)).data
+        : await (await getAxios()).get<never, IMihomoVersion>('/version', options)
       if (version && version !== previous) return version
     } catch {
       // The control socket goes away while Mihomo replaces its process.
@@ -1015,40 +1025,108 @@ async function awaitChangedVersion(previous: string, signal: AbortSignal): Promi
 async function upgradeRunningCore(
   config: CoreConfig,
   operation: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  target: string,
+  manual: boolean
 ): Promise<void> {
+  const { canReplaceCore, withMaintenanceCore, restoreCore } = await import('./updater/privilege')
   const { version } = await mihomoVersion()
-  ensureCurrentCoreOperation(operation)
-  let requestError: unknown
-  try {
-    await requestMihomoUpgrade(signal)
-  } catch (error) {
-    ensureCurrentCoreOperation(operation)
-    // A controller error is definitive. A disconnected transport is not.
-    if (error && typeof error === 'object' && 'message' in error && !('code' in error)) throw error
-    requestError = error
+  const file = config.corePath
+  const record = journal(dataDir())
+  if (await record.read()) throw new Error('Previous core update requires recovery')
+  const hash = await fingerprint(file)
+  const needsHelper = coreLaunchMode === 'local' && !(await canReplaceCore())
+  const current = (): void => ensureCurrentCoreOperation(operation)
+  const run = async (worker?: AxiosInstance): Promise<string> => {
+    current()
+    try {
+      await requestMihomoUpgrade(signal, worker)
+    } catch (error) {
+      current()
+      const message = (error as { response?: { data?: { message?: string } } })?.response?.data
+        ?.message
+      if (message) throw new Error(message)
+      if (error && typeof error === 'object' && 'message' in error && !('code' in error))
+        throw error
+      // A broken transport may still mean that the executable has already changed.
+      return await awaitChangedVersion(version, signal, worker).catch(() => {
+        throw error
+      })
+    }
+    return awaitChangedVersion(version, signal, worker)
   }
-
+  current()
+  await record.write({ version, hash, target })
   try {
-    await awaitChangedVersion(version, signal)
+    const changed = needsHelper ? await withMaintenanceCore(manual, signal, run) : await run()
+    current()
+    if (target && changed !== target) throw new Error('Unexpected Mihomo release ' + changed)
+    await checkBackup(file, hash)
+    await checkProfileConfig(config.configPath)
+    current()
+    if (shouldUseLinuxElevatedCoreHelper()) {
+      const { linuxCoreMaintenance } = await import('./linuxElevated')
+      await linuxCoreMaintenance('capabilities')
+    }
+    current()
+    if (needsHelper) {
+      await stopCoreInternal(true)
+      await startCoreInternal(false, true, operation)
+    } else {
+      setCoreReady(false)
+      stopMihomoTraffic()
+      stopMihomoConnections()
+      stopMihomoLogs()
+      stopMihomoMemory()
+      await startMihomoRuntimeServices(config, coreGeneration)
+    }
+    if ((await mihomoVersion()).version !== changed) throw new Error('Updated core did not start')
+    current()
+    mainWindow?.webContents.send('groupsUpdated')
   } catch (error) {
-    ensureCurrentCoreOperation(operation)
-    if (requestError && (await mihomoVersion().catch(() => null))?.version === version)
-      throw requestError
+    current()
+    const unchanged = (await fingerprint(file).catch(() => null)) === hash
+    if (unchanged && (await mihomoVersion().catch(() => null))?.version === version) {
+      await record.clear()
+      throw error
+    }
+    current()
+    if (!unchanged) await checkBackup(file, hash)
+    current()
+    await stopCoreInternal(true)
+    current()
+    if (!unchanged) await restoreCore(hash)
+    current()
+    await startCoreInternal(false, true, operation)
+    if ((await mihomoVersion()).version !== version)
+      throw new Error('Failed to recover previous core')
+    await record.clear()
+    if (!unchanged) throw new IncompatibleCore('Rolled back Mihomo: ' + String(error))
     throw error
   }
-
-  ensureCurrentCoreOperation(operation)
-  setCoreReady(false)
-  stopMihomoTraffic()
-  stopMihomoConnections()
-  stopMihomoLogs()
-  stopMihomoMemory()
-  await startMihomoRuntimeServices(config, ++coreGeneration)
-  mainWindow?.webContents.send('groupsUpdated')
+  await record.clear()
 }
 
-export function upgradeCore(): Promise<void> {
+// A power loss can occur between the Windows rename and replacement. Recover
+// before the first -t invocation. A different packaged core must never be rolled back.
+export async function recoverInterruptedUpgrade(): Promise<void> {
+  const record = journal(dataDir())
+  const transaction = await record.read()
+  if (!transaction) return
+  const file = mihomoCorePath('mihomo')
+  if ((await fingerprint(file).catch(() => null)) !== transaction.hash) {
+    const installed = await execFilePromise(file, ['-v'], { timeout: 5000, windowsHide: true })
+      .then(({ stdout }) => stdout.match(/Mihomo (v[\d.]+)/iu)?.[1])
+      .catch(() => undefined)
+    if (!installed || installed === transaction.target) {
+      const { restoreCore } = await import('./updater/privilege')
+      await restoreCore(transaction.hash)
+    }
+  }
+  await record.clear()
+}
+
+export function upgradeCore(target = '', manual = true): Promise<void> {
   ensureNotShuttingDown()
   if (pendingUpgrade) return pendingUpgrade
   const operation = coreOperationVersion
@@ -1061,9 +1139,9 @@ export function upgradeCore(): Promise<void> {
     }
     setCoreLifecyclePhase('updating')
     try {
-      await upgradeRunningCore(activeConfig, operation, controller.signal)
+      await upgradeRunningCore(activeConfig, operation, controller.signal, target, manual)
     } finally {
-      if (coreLifecyclePhaseIsUpdating()) setCoreLifecyclePhase(coreReady ? 'running' : 'idle')
+      setCoreLifecyclePhase(coreReady ? 'running' : 'idle')
     }
   }).finally(() => {
     if (pendingUpgrade === pending) pendingUpgrade = undefined
@@ -1071,10 +1149,6 @@ export function upgradeCore(): Promise<void> {
   })
   pendingUpgrade = pending
   return pending
-}
-
-function coreLifecyclePhaseIsUpdating(): boolean {
-  return coreLifecyclePhase === 'updating'
 }
 
 // 保持核心运行

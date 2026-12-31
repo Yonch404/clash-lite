@@ -3,7 +3,12 @@ import { app } from 'electron'
 import { initI18n } from '../shared/i18n'
 import { registerIpcMainHandlers } from './utils/ipc'
 import { getAppConfig, patchAppConfig } from './config'
-import { startCore, initAdminStatus, registerCoreRestartHandler } from './core/manager'
+import {
+  startCore,
+  initAdminStatus,
+  registerCoreRestartHandler,
+  recoverInterruptedUpgrade
+} from './core/manager'
 import { isWindowsCoreHelperProcess, runWindowsCoreHelper } from './core/windowsElevated'
 import { createTray } from './resolve/tray'
 import { init, initBasic, safeShowErrorBox } from './utils/init'
@@ -119,6 +124,9 @@ if (isWindowsCoreHelperProcess()) {
     const coreStartPromise = (async (): Promise<void> => {
       try {
         registerCoreRestartHandler()
+        await recoverInterruptedUpgrade().catch((error) =>
+          mainLogger.error('Interrupted core recovery failed', error)
+        )
         const startPromises = await startCore()
         if (startPromises.length > 0) {
           startPromises[0].then(async () => {

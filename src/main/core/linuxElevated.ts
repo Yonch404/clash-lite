@@ -34,7 +34,8 @@ export interface LinuxControllerEndpoint {
 }
 
 interface LinuxHelperCommand {
-  command: 'ping' | 'start' | 'stop'
+  command: 'ping' | 'start' | 'stop' | 'maintenance' | 'restore' | 'capabilities'
+  hash?: string
   workDir?: string
   logPath?: string
   controllerHost?: string
@@ -155,6 +156,7 @@ async function writeHelperRequest(command: LinuxHelperCommand): Promise<LinuxHel
     'CLASH_LITE_HELPER_REQUEST=1',
     `REQUEST_ID=${requestId}`,
     `COMMAND=${command.command}`,
+    `HASH=${command.hash || ''}`,
     `USER_DATA_DIR_B64=${encodeField(userDataDir)}`,
     `WORK_DIR_B64=${encodeField(command.workDir || mihomoWorkDir())}`,
     `LOG_PATH_B64=${encodeField(command.logPath || coreLogPath())}`,
@@ -269,4 +271,14 @@ export async function stopLinuxElevatedCore(): Promise<void> {
   } catch (error) {
     managerLogger.warn('Failed to stop Linux elevated core helper', error)
   }
+}
+
+export async function linuxCoreMaintenance(
+  command: 'maintenance' | 'restore' | 'capabilities',
+  options: Pick<LinuxHelperCommand, 'controllerPort' | 'secret' | 'hash'> = {}
+): Promise<void> {
+  if (!shouldUseLinuxElevatedCoreHelper() || !(await isHelperServiceActive()))
+    throw new Error('Linux core helper unavailable')
+  const response = await writeHelperRequest({ command, ...options })
+  if (response.status !== 'ok') throw new Error(response.message)
 }
