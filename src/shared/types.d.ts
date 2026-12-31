@@ -45,6 +45,12 @@ interface IAppVersion {
   changelog: string
 }
 
+interface ICoreUpdateStatus {
+  phase: 'idle' | 'checking' | 'installing'
+  pendingVersion?: string
+  needsPermission: boolean
+}
+
 interface IMihomoVersion {
   version: string
   meta: boolean

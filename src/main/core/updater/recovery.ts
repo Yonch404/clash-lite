@@ -10,6 +10,11 @@ export interface UpdateJournal {
   target: string
 }
 
+export class CorePermissionRequired extends Error {
+  constructor() {
+    super('Mihomo update requires permission')
+  }
+}
 export class IncompatibleCore extends Error {}
 
 export function backupPath(core: string): string {

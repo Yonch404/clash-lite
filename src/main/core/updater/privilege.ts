@@ -18,13 +18,7 @@ import {
   startWindowsElevatedCore,
   stopWindowsElevatedCore
 } from '../windowsElevated'
-import { checkBackup, restoreBackup } from './recovery'
-
-export class CorePermissionRequired extends Error {
-  constructor() {
-    super('Mihomo update requires permission')
-  }
-}
+import { checkBackup, restoreBackup, CorePermissionRequired } from './recovery'
 
 // fs.access(W_OK) does not reliably reflect Windows ACLs.
 export async function canReplaceCore(): Promise<boolean> {
