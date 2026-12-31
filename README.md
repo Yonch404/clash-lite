@@ -44,9 +44,14 @@ The bundled Chrome CA file is a data file only. No secondary proxy core is insta
 Run static checks:
 
 ```bash
-pnpm run lint:check
-pnpm run typecheck
+pnpm run review
+pnpm exec electron-vite build
+pnpm run test:renderer
 ```
+
+The review includes offline Node tests. The HTTPS integration test uses OpenSSL to
+generate an ephemeral test certificate. The renderer test uses a temporary Electron
+profile and mocked IPC. Run it under Xvfb on a headless Linux host.
 
 Build packages:
 

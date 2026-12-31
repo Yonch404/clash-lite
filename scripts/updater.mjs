@@ -22,4 +22,4 @@ const latest = {
 changelog += generateDownloadLinksMarkdown(downloadUrl, version)
 
 writeFileSync('latest.yml', yaml.stringify(latest))
-writeFileSync('changelog.md', changelog)
+writeFileSync('release-notes.md', changelog)

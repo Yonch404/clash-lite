@@ -1,282 +1,171 @@
 name: Build
 on:
   push:
-    tags:
-      - v*
-    paths-ignore:
-      - 'README.md'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/workflows/issues.yml'
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
-permissions: write-all
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.event_name == 'workflow_dispatch' && 'dev' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 
 jobs:
-  cleanup-dev-release:
+  checks:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Delete Dev Release Assets
-        if: github.event_name == 'workflow_dispatch'
-        continue-on-error: true
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run review
+      - run: pnpm audit --prod --audit-level high
+      - name: Resolve one version for all targets
+        id: version
         run: |
-          # Get release ID for dev tag
-          echo "🔍 Looking for existing dev release..."
-          RELEASE_ID=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "https://api.github.com/repos/${{ github.repository }}/releases/tags/dev" | \
-            jq -r '.id // empty')
+          version=$(node --input-type=module -e "import {getProcessedVersion} from './scripts/version-utils.mjs'; console.log(getProcessedVersion())")
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag does not match package.json" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: pnpm run resources --x64
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: pnpm exec electron-vite build
+      - run: xvfb-run -a pnpm run test:renderer
+      - name: Generate release metadata
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        env:
+          CLASH_LITE_BUILD_VERSION: ${{ steps.version.outputs.version }}
+          CLASH_LITE_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: pnpm run updater
+      - uses: actions/upload-artifact@v6
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        with:
+          name: metadata
+          path: |
+            latest.yml
+            release-notes.md
+          if-no-files-found: error
 
-          if [ ! -z "$RELEASE_ID" ] && [ "$RELEASE_ID" != "empty" ]; then
-            echo "✅ Found dev release with ID: $RELEASE_ID"
+  package:
+    needs: checks
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        arch: [x64, arm64]
+    runs-on: ${{ matrix.os }}
+    env:
+      CLASH_LITE_BUILD_VERSION: ${{ needs.checks.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/update-version.mjs
+        if: github.event_name == 'workflow_dispatch'
+      - run: pnpm run resources --${{ matrix.arch }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Package Windows and mark portable archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pnpm run build:win --${{ matrix.arch }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -Path PORTABLE -ItemType File
+          $archive = "dist/clash-lite-windows-$env:CLASH_LITE_BUILD_VERSION-${{ matrix.arch }}-portable.7z"
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw "Missing portable archive" }
+          7z a $archive PORTABLE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Check the same 7za version that existing portable installs use.
+          $tool = (Get-Content -Raw scripts/resources.json | ConvertFrom-Json).'7za-x64'
+          $exe = Join-Path $env:RUNNER_TEMP 'check-portable.exe'
+          Invoke-WebRequest -Uri $tool.url -OutFile $exe
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $tool.sha256) { throw '7za digest mismatch' }
+          & $exe t $archive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm run checksum setup.exe portable.7z
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: |
+          pnpm run build:linux --${{ matrix.arch }}
+          pnpm run checksum .deb .rpm
+      - run: node scripts/check-package.mjs ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: packages-${{ runner.os }}-${{ matrix.arch }}
+          compression-level: 0
+          path: |
+            dist/*-setup.exe
+            dist/*-portable.7z
+            dist/*.deb
+            dist/*.rpm
+            dist/*.sha256
+          if-no-files-found: error
 
-            echo "📋 Getting list of assets with pagination..."
-            ALL_ASSETS="[]"
-            PAGE=1
-            PER_PAGE=100
-            
-            while true; do
-              echo "📄 Fetching page $PAGE..."
-              ASSETS_PAGE=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-                "https://api.github.com/repos/${{ github.repository }}/releases/$RELEASE_ID/assets?page=$PAGE&per_page=$PER_PAGE")
-
-              PAGE_COUNT=$(echo "$ASSETS_PAGE" | jq '. | length')
-              echo "📦 Found $PAGE_COUNT assets on page $PAGE"
-              
-              if [ "$PAGE_COUNT" -eq 0 ]; then
-                echo "📋 No more assets found, stopping pagination"
-                break
-              fi
-
-              ALL_ASSETS=$(echo "$ALL_ASSETS" "$ASSETS_PAGE" | jq -s '.[0] + .[1]')
-
-              if [ "$PAGE_COUNT" -lt "$PER_PAGE" ]; then
-                echo "📋 Last page reached (got $PAGE_COUNT < $PER_PAGE), stopping pagination"
-                break
-              fi
-              
-              PAGE=$((PAGE + 1))
-            done
-            
-            TOTAL_ASSET_COUNT=$(echo "$ALL_ASSETS" | jq '. | length')
-            echo "📦 Total assets found across all pages: $TOTAL_ASSET_COUNT"
-            
-            if [ "$TOTAL_ASSET_COUNT" -gt 0 ]; then
-              # Delete each asset with detailed logging
-              echo "$ALL_ASSETS" | jq -r '.[].id' | while read asset_id; do
-                if [ ! -z "$asset_id" ]; then
-                  echo "🗑️ Deleting asset ID: $asset_id"
-                  RESPONSE=$(curl -s -w "HTTPSTATUS:%{http_code}" -X DELETE \
-                    -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-                    "https://api.github.com/repos/${{ github.repository }}/releases/assets/$asset_id")
-                  
-                  HTTP_CODE=$(echo $RESPONSE | tr -d '\n' | sed -e 's/.*HTTPSTATUS://')
-                  if [ "$HTTP_CODE" = "204" ]; then
-                    echo "✅ Successfully deleted asset $asset_id"
-                  else
-                    echo "❌ Failed to delete asset $asset_id (HTTP: $HTTP_CODE)"
-                    echo "Response: $(echo $RESPONSE | sed -e 's/HTTPSTATUS:.*//')"
-                  fi
-                  # Add small delay to avoid rate limiting
-                  sleep 0.5
+  publish:
+    needs: [checks, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: packages-*
+          path: packages
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: metadata
+      - name: Verify every package and checksum
+        env:
+          VERSION: ${{ needs.checks.outputs.version }}
+        run: |
+          cd packages
+          for file in clash-lite-windows-"$VERSION"-{x64,arm64}-{setup.exe,portable.7z} clash-lite-linux-"$VERSION"-{amd64.deb,arm64.deb,x86_64.rpm,aarch64.rpm}; do
+            test -s "$file"
+            test "$(sha256sum "$file" | cut -d ' ' -f1)" = "$(cat "$file.sha256")"
+          done
+          test "$(find . -type f | wc -l)" -eq 16
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if gh release view dev >/dev/null 2>&1; then
+              gh release upload dev packages/* latest.yml --clobber
+              gh release edit dev --prerelease --notes-file release-notes.md
+              gh release view dev --json assets --jq '.assets[].name' | while read -r asset; do
+                if [[ "$asset" == clash-lite-* && ! -f "packages/$asset" ]]; then
+                  gh release delete-asset dev "$asset" --yes
                 fi
               done
-              echo "🎉 Finished deleting all $TOTAL_ASSET_COUNT assets"
             else
-              echo "ℹ️  No assets found to delete"
+              gh release create dev --target "$GITHUB_SHA" --prerelease --notes-file release-notes.md packages/* latest.yml
             fi
           else
-            echo "ℹ️  No existing dev release found"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file release-notes.md packages/* latest.yml
           fi
-      - name: Skip for Tag Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: echo "Skipping cleanup for tag release"
-  windows:
-    needs: [cleanup-dev-release]
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
-    strategy:
-      fail-fast: false
-      matrix:
-        arch:
-          - x64
-          - arm64
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: 'pnpm'
-      - name: Install Dependencies
-        env:
-          npm_config_arch: ${{ matrix.arch }}
-          npm_config_target_arch: ${{ matrix.arch }}
-        run: pnpm install
-      - name: Update Version for Dev Build
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GITHUB_EVENT_NAME: workflow_dispatch
-        run: node scripts/update-version.mjs
-      - name: Prepare
-        run: pnpm run resources --${{ matrix.arch }}
-      - name: Build
-        env:
-          npm_config_arch: ${{ matrix.arch }}
-          npm_config_target_arch: ${{ matrix.arch }}
-        run: pnpm build:win --${{ matrix.arch }}
-      - name: Add Portable Flag
-        run: |
-          New-Item -Path "PORTABLE" -ItemType File
-          Get-ChildItem dist/*portable.7z | ForEach-Object {
-            7z a $_.FullName PORTABLE
-          }
-      - name: Generate checksums
-        run: pnpm checksum setup.exe portable.7z
-      - name: Upload Artifacts
-        if: startsWith(github.ref, 'refs/heads/')
-        uses: actions/upload-artifact@v6
-        with:
-          name: Windows ${{ matrix.arch }}
-          path: |
-            dist/*.sha256
-            dist/*setup.exe
-            dist/*portable.7z
-          if-no-files-found: error
-      - name: Publish Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/*.sha256
-            dist/*setup.exe
-            dist/*portable.7z
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish Dev Release
-        if: github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: dev
-          files: |
-            dist/*.sha256
-            dist/*setup.exe
-            dist/*portable.7z
-          prerelease: true
-          draft: false
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  linux:
-    needs: [cleanup-dev-release]
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
-    strategy:
-      fail-fast: false
-      matrix:
-        arch:
-          - x64
-          - arm64
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: 'pnpm'
-      - name: Install Dependencies
-        env:
-          npm_config_arch: ${{ matrix.arch }}
-          npm_config_target_arch: ${{ matrix.arch }}
-        run: pnpm install
-      - name: Update Version for Dev Build
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GITHUB_EVENT_NAME: workflow_dispatch
-        run: node scripts/update-version.mjs
-      - name: Prepare
-        run: pnpm run resources --${{ matrix.arch }}
-      - name: Build
-        env:
-          npm_config_arch: ${{ matrix.arch }}
-          npm_config_target_arch: ${{ matrix.arch }}
-        run: pnpm build:linux --${{ matrix.arch }}
-      - name: Generate checksums
-        run: pnpm checksum .deb .rpm
-      - name: Upload Artifacts
-        if: startsWith(github.ref, 'refs/heads/')
-        uses: actions/upload-artifact@v6
-        with:
-          name: Linux ${{ matrix.arch }}
-          path: |
-            dist/*.sha256
-            dist/*.deb
-            dist/*.rpm
-          if-no-files-found: error
-      - name: Publish Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/*.sha256
-            dist/*.deb
-            dist/*.rpm
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish Dev Release
-        if: github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: dev
-          files: |
-            dist/*.sha256
-            dist/*.deb
-            dist/*.rpm
-          prerelease: true
-          draft: false
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  updater:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    needs: [windows, linux]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: 'pnpm'
-      - name: Install Dependencies
-        run: pnpm install
-      - name: Update Version for Dev Build
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GITHUB_EVENT_NAME: workflow_dispatch
-        run: node scripts/update-version.mjs
-      - name: Generate latest.yml
-        run: pnpm updater
-      - name: Publish Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: latest.yml
-          body_path: changelog.md
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish Dev Release
-        if: github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: dev
-          files: latest.yml
-          body_path: changelog.md
-          prerelease: true
-          draft: false
-          token: ${{ secrets.GITHUB_TOKEN }}

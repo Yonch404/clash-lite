@@ -32,7 +32,7 @@ export function getBaseVersion() {
     const pkg = readFileSync('package.json', 'utf-8')
     const { version } = JSON.parse(pkg)
     // 移除dev版本格式后缀
-    return version.replace(/-d\d{2,4}\.[a-f0-9]{7}$/, '')
+    return version.replace(/-d\d{2,4}\.[a-f0-9]{7,40}$/, '')
   } catch (error) {
     console.error('Failed to read package.json:', error.message)
     return '1.0.0'
@@ -59,6 +59,12 @@ export function isDevBuild() {
 
 // 获取处理后的版本号
 export function getProcessedVersion() {
+  const version = process.env.CLASH_LITE_BUILD_VERSION
+  if (version) {
+    if (!/^\d+\.\d+\.\d+(?:-d\d{4}\.[a-f0-9]{7,40})?$/.test(version))
+      throw new Error('Invalid build version')
+    return version
+  }
   if (isDevBuild()) {
     return getDevVersion()
   } else {
