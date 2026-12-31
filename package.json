@@ -34,7 +34,6 @@
     "@electron-toolkit/utils": "^4.0.0",
     "adm-zip": "^0.6.3",
     "axios": "^1.23.0",
-    "chokidar": "^5.0.0",
     "croner": "^10.0.1",
     "i18next": "^26.7.2",
     "sysproxy-rs": "file:src/native/sysproxy",

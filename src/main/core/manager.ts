@@ -5,14 +5,12 @@ import { setTimeout as delay } from 'timers/promises'
 import path from 'path'
 import os from 'os'
 import { existsSync } from 'fs'
-import chokidar, { FSWatcher } from 'chokidar'
 import { app, ipcMain } from 'electron'
 import { mainWindow, trustedRenderer } from '../window'
 import { getAppConfig, getControledMihomoConfig, hasUsableCurrentProfile } from '../config'
 import {
   dataDir,
   coreLogPath,
-  mihomoCoreDir,
   mihomoCorePath,
   mihomoProfileWorkDir,
   mihomoTestDir,
@@ -87,9 +85,6 @@ let cancelActiveStartup: ((reason: Error) => void) | null = null
 let coreGeneration = 0
 let coreOperationVersion = 0
 
-// 文件监听器
-let coreWatcher: FSWatcher | null = null
-
 function hasCoreProcess(): boolean {
   return Boolean(child && !child.killed && child.exitCode === null && child.signalCode === null)
 }
@@ -152,33 +147,7 @@ function setCoreReady(ready: boolean): void {
   }
 }
 
-// 初始化核心文件监听
-export function initCoreWatcher(): void {
-  if (coreWatcher) return
-
-  coreWatcher = chokidar.watch(path.join(mihomoCoreDir(), 'meta-update'), {})
-  coreWatcher.on('unlinkDir', async () => {
-    // 等待核心自我更新完成，避免与核心自动重启产生竞态
-    await new Promise((resolve) => setTimeout(resolve, 3000))
-    try {
-      const [mihomoConfig, profileUsable] = await Promise.all([
-        getControledMihomoConfig(),
-        hasUsableCurrentProfile()
-      ])
-      if (
-        process.platform === 'linux' &&
-        profileUsable &&
-        (mihomoConfig.tun?.enable ?? true) &&
-        !shouldUseLinuxElevatedCoreHelper()
-      ) {
-        await ensureTunCorePrivilege({ prompt: true })
-      }
-      await restartCore(true)
-    } catch (e) {
-      safeShowErrorBox('mihomo.error.coreStartFailed', `${e}`)
-    }
-  })
-
+export function registerCoreRestartHandler(): void {
   // 监听 restartCore 事件（用于 DNS 状态恢复等场景，避免循环依赖）
   ipcMain.removeAllListeners('restartCore')
   ipcMain.on('restartCore', (event?: Electron.IpcMainEvent) => {
@@ -187,14 +156,6 @@ export function initCoreWatcher(): void {
       .then(() => mainWindow?.webContents.send('appConfigUpdated'))
       .catch((error) => managerLogger.warn('Restart failed', error))
   })
-}
-
-// 清理核心文件监听
-export function cleanupCoreWatcher(): void {
-  if (coreWatcher) {
-    coreWatcher.close()
-    coreWatcher = null
-  }
 }
 
 // 动态生成 IPC 路径

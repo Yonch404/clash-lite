@@ -3,7 +3,7 @@ import { promisify } from 'util'
 import { stat } from 'fs/promises'
 import { existsSync } from 'fs'
 import { app, powerMonitor } from 'electron'
-import { stopCoreForExit, cleanupCoreWatcher } from './core/manager'
+import { stopCoreForExit } from './core/manager'
 import { triggerSysProxy, disableSysProxySync } from './sys/sysproxy'
 import { exePath } from './utils/dirs'
 import { abortPendingRequests } from './utils/chromeRequest'
@@ -129,7 +129,6 @@ export function setupAppLifecycle(): void {
     isQuitting = true
     installShutdownErrorHandlers()
 
-    cleanupCoreWatcher()
     abortPendingRequests()
 
     if (process.platform !== 'darwin') {

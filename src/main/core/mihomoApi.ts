@@ -493,7 +493,7 @@ export const mihomoGroupDelay = async (group: string, url?: string): Promise<IMi
 
 export const mihomoUpgrade = async (): Promise<void> => {
   const instance = await getAxios()
-  await instance.post('/upgrade?channel=release', undefined, { timeout: 90000 })
+  await instance.post('/upgrade?channel=release', undefined, { timeout: 120000 })
 
   const [{ tun }, profileUsable] = await Promise.all([
     getControledMihomoConfig(),

@@ -5,7 +5,7 @@ import SettingItem from '@renderer/components/base/base-setting-item'
 import { toast } from '@renderer/components/base/toast'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
-import { mihomoUpgrade, mihomoVersion, restartCore } from '@renderer/utils/ipc'
+import { mihomoUpgrade, mihomoVersion } from '@renderer/utils/ipc'
 import PubSub from 'pubsub-js'
 import React, { useMemo, useState } from 'react'
 import { IoMdCloudDownload } from 'react-icons/io'
@@ -46,7 +46,6 @@ const Mihomo: React.FC = () => {
                 try {
                   setUpgrading(true)
                   await mihomoUpgrade()
-                  await restartCore()
                   void mutateMihomoCoreVersion()
                   setTimeout(() => {
                     PubSub.publish('mihomo-core-changed')
