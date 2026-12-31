@@ -74,7 +74,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "flag-icons": "^7.5.0",
     "framer-motion": "12.38.0",
-    "meta-json-schema": "^1.19.30",
+    "meta-json-schema": "1.19.36",
     "monaco-editor": "0.52.2",
     "monaco-yaml": "^5.5.1",
     "nanoid": "^5.1.16",

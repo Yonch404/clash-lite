@@ -65,5 +65,5 @@ pnpm run dev
 
 - Application name: Clash Lite
 - Package name: `clash-lite`
-- Core: Mihomo stable
+- Core: official Mihomo stable v1.19.36. Update the four release archive hashes in `scripts/resources.json` and `meta-json-schema` together.
 - License: follow the upstream project license and third-party dependency licenses.

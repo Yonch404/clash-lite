@@ -94,7 +94,7 @@ async function fetchAsset(stage, asset, existing) {
 }
 
 async function prepare(stage) {
-  const { version, files: cores } = await release('MetaCubeX/mihomo', 'latest')
+  const { version, files: cores } = assets.mihomo
   const { files: rules } = await release('MetaCubeX/meta-rules-dat', 'tags/latest')
   const coreName =
     'mihomo-' +

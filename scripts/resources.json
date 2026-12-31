@@ -1,4 +1,25 @@
 {
+  "mihomo": {
+    "version": "v1.19.36",
+    "files": {
+      "mihomo-linux-amd64-v3-v1.19.36.gz": {
+        "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-linux-amd64-v3-v1.19.36.gz",
+        "sha256": "f45ca4a506d2453049321472a72e25b02dd4ce7dfbb0b418c6573f6f4b8a129c"
+      },
+      "mihomo-linux-arm64-v1.19.36.gz": {
+        "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-linux-arm64-v1.19.36.gz",
+        "sha256": "8ded8c0519e8c10cecdc0e41f1317e798c47947f7337c91a562600ab3ce60925"
+      },
+      "mihomo-windows-amd64-v3-v1.19.36.zip": {
+        "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v3-v1.19.36.zip",
+        "sha256": "cc94fd35bf3ce82d2a1022e5176745528986863cef08610940a7c943b1aa23cc"
+      },
+      "mihomo-windows-arm64-v1.19.36.zip": {
+        "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-arm64-v1.19.36.zip",
+        "sha256": "814bfafc43d5d5ddc51b7cf9d8c97f8a083a84b8ba9aab1a002d6ca4a69a96ed"
+      }
+    }
+  },
   "7za-arm64": {
     "url": "https://raw.githubusercontent.com/develar/7zip-bin/234abf56ddc2935de44e07d5e3c40eecab95d5af/win/arm64/7za.exe",
     "sha256": "81f67048b7366870e5d49f00a8c570570c6a0dd11c05df7a09a8c52870cc83bd"
