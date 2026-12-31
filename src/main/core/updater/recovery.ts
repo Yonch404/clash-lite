@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { createReadStream } from 'fs'
-import { lstat, readFile, rename, rm } from 'fs/promises'
+import { lstat, readFile, readdir, rename, rm, rmdir } from 'fs/promises'
 import { dirname, join, basename } from 'path'
 import { atomicWrite } from '../../utils/configWrite'
 
@@ -39,6 +39,30 @@ export async function checkBackup(core: string, hash: string): Promise<void> {
 export async function restoreBackup(core: string, hash: string): Promise<void> {
   await checkBackup(core, hash)
   await rename(backupPath(core), core)
+}
+
+// Mihomo requires mkdir("meta-update") to succeed. A killed download can leave
+// this directory behind. Do not recurse, follow links or remove unknown entries.
+export async function clearInterruptedDownload(core: string): Promise<void> {
+  const temp = join(dirname(core), 'meta-update')
+  const info = await lstat(temp).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (!info) return
+  if (!info.isDirectory()) throw new Error('Invalid Mihomo staging directory')
+  const entries = await readdir(temp, { withFileTypes: true })
+  if (
+    !entries.every(
+      (entry) =>
+        entry.isFile() &&
+        /^mihomo-(windows|linux)-(amd64-v[1-4]|arm64)(-v\d+\.\d+\.\d+\.(zip|gz)|\.exe)?$/u.test(
+          entry.name
+        )
+    )
+  )
+    throw new Error('Unexpected file in Mihomo staging directory')
+  for (const entry of entries) await rm(join(temp, entry.name))
+  await rmdir(temp)
 }
 
 export function journal(dir: string) {

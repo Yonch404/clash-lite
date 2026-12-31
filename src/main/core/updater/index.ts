@@ -1,3 +1,5 @@
+import { existsSync } from 'fs'
+import { join } from 'path'
 import { ipcMain, net, Notification, powerMonitor } from 'electron'
 import i18next from '../../../shared/i18n'
 import { mainWindow } from '../../window'
@@ -13,13 +15,21 @@ import { CoreUpdateScheduler } from './scheduler'
 import { canEnterUpdate, exclusiveUpdate } from './operations'
 import { stableVersion, versionUrl } from './version'
 
-export async function checkRelease(): Promise<{ current: string; latest: string }> {
-  const { data } = await getUpdateResource<string>(versionUrl, {
+export async function checkRelease(): Promise<{
+  current: string
+  latest: string
+  proxyPort?: number
+}> {
+  const { data, proxyPort } = await getUpdateResource<string>(versionUrl, {
     headers: getUpdateHeaders('text/plain'),
     responseType: 'text',
     timeout: 15000
   })
-  return { current: stableVersion((await mihomoVersion()).version), latest: stableVersion(data) }
+  return {
+    current: stableVersion((await mihomoVersion()).version),
+    latest: stableVersion(data),
+    proxyPort
+  }
 }
 
 let scheduler: CoreUpdateScheduler | undefined
@@ -37,9 +47,9 @@ function service(): CoreUpdateScheduler {
         traffic: coreTraffic
       }),
     check: checkRelease,
-    install: (target, manual) =>
+    install: (target, manual, proxyPort) =>
       exclusiveUpdate(async () => {
-        await upgradeCore(target, manual)
+        await upgradeCore(target, manual, proxyPort)
         void managerLogger.info('Mihomo upgraded to ' + target)
       }),
     notify: (reason, version) => {
@@ -72,7 +82,7 @@ export function coreUpdateStatus(): Promise<ICoreUpdateStatus> {
 }
 
 function start(): void {
-  service().start()
+  service().start(coldStart)
 }
 function suspend(): void {
   coreTraffic.reset()
@@ -83,8 +93,10 @@ function resume(): void {
   scheduler?.resume()
 }
 
+let coldStart = false
 export function initCoreUpdates(): void {
-  ipcMain.on('core-ready', start)
+  coldStart = !existsSync(join(dataDir(), 'core.pid'))
+  ipcMain.once('core-ready', start)
   powerMonitor.on('suspend', suspend)
   powerMonitor.on('resume', resume)
 }

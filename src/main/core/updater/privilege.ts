@@ -3,7 +3,7 @@ import { mkdir, rmdir } from 'fs/promises'
 import { dirname, join } from 'path'
 import { setTimeout as delay } from 'timers/promises'
 import axios, { type AxiosInstance } from 'axios'
-import { coreLogPath, mihomoCorePath, mihomoWorkDir } from '../../utils/dirs'
+import { mihomoCorePath, mihomoWorkDir } from '../../utils/dirs'
 import { findAvailablePort } from '../../resolve/server'
 import {
   ensureLinuxCoreHelperService,
@@ -43,18 +43,20 @@ export async function restoreCore(hash: string): Promise<void> {
 
 // Non-TUN sessions normally run unelevated. Keep that process serving traffic while a
 // short-lived instance of the same installed binary runs its own /upgrade. No user
-// profile, TUN, mixed port, or renderer-provided paths are passed to this instance.
+// profile, TUN, or listeners. If the release probe used a local proxy, route
+// the native download through that same port on the still-running main core.
 export async function withMaintenanceCore<T>(
   manual: boolean,
   signal: AbortSignal,
-  run: (client: AxiosInstance) => Promise<T>
+  run: (client: AxiosInstance) => Promise<T>,
+  proxyPort?: number
 ): Promise<T> {
   const win = process.platform === 'win32'
   if (win) {
-    if (!manual && !(await isTaskCurrent())) throw new CorePermissionRequired()
-    await ensureWindowsElevatedCoreTask()
+    if (manual) await ensureWindowsElevatedCoreTask(true)
+    else if (!(await isTaskCurrent())) throw new CorePermissionRequired()
   } else if (shouldUseLinuxElevatedCoreHelper()) {
-    if (manual) await ensureLinuxCoreHelperService()
+    if (manual) await ensureLinuxCoreHelperService(true)
   } else throw new CorePermissionRequired()
   const port = await findAvailablePort(randomInt(30000, 50000))
   const secret = randomBytes(32).toString('hex')
@@ -66,24 +68,28 @@ export async function withMaintenanceCore<T>(
     maxRedirects: 0
   })
   signal.throwIfAborted()
+  let started = false
   try {
     if (win) {
       await startWindowsElevatedCore({
         maintenance: true,
+        proxyPort,
         workDir: mihomoWorkDir(),
         controllerHost: '127.0.0.1',
         controllerPort: port,
         secret,
-        logPath: coreLogPath(),
         cpuPriority: 'PRIORITY_NORMAL',
         createdAt: Date.now()
       })
     } else {
-      await linuxCoreMaintenance('maintenance', { controllerPort: port, secret }).catch((error) => {
-        if (!manual) throw new CorePermissionRequired()
-        throw error
-      })
+      await linuxCoreMaintenance('maintenance', { controllerPort: port, secret, proxyPort }).catch(
+        (error) => {
+          if (!manual) throw new CorePermissionRequired()
+          throw error
+        }
+      )
     }
+    started = true
     for (let i = 0; i < 60; i++) {
       await delay(200, undefined, { signal })
       const response = await client.get('/version', { signal }).catch(() => undefined)
@@ -91,7 +97,9 @@ export async function withMaintenanceCore<T>(
     }
     throw new Error('Maintenance controller not ready')
   } finally {
-    if (win) await stopWindowsElevatedCore()
-    else await stopLinuxElevatedCore()
+    if (started) {
+      if (win) await stopWindowsElevatedCore()
+      else await stopLinuxElevatedCore()
+    }
   }
 }

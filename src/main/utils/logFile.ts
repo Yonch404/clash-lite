@@ -142,7 +142,11 @@ class CappedLogWritable extends Writable {
   private readonly resolvePath: () => string
   private readonly maxBytes: number
 
-  constructor(filePath: LogFilePath, maxBytes: number) {
+  constructor(
+    filePath: LogFilePath,
+    maxBytes: number,
+    private readonly secret?: string
+  ) {
     super()
     this.resolvePath = typeof filePath === 'function' ? filePath : (): string => filePath
     this.maxBytes = maxBytes
@@ -154,7 +158,12 @@ class CappedLogWritable extends Writable {
     callback: (error?: Error | null) => void
   ): void {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding)
-    appendToFileWithLimit(this.resolvePath(), buffer, this.maxBytes).then(
+    // Native restarts at info level can print the full controller command line.
+    const output =
+      this.secret && buffer.includes(this.secret)
+        ? buffer.toString().replaceAll(this.secret, '[redacted]')
+        : buffer
+    appendToFileWithLimit(this.resolvePath(), output, this.maxBytes).then(
       () => callback(),
       (error) => callback(error as Error)
     )
@@ -163,7 +172,8 @@ class CappedLogWritable extends Writable {
 
 export function createCappedLogWritableStream(
   filePath: LogFilePath,
-  maxBytes = getGlobalMaxLogFileSizeBytes()
+  maxBytes = getGlobalMaxLogFileSizeBytes(),
+  secret?: string
 ): Writable {
-  return new CappedLogWritable(filePath, maxBytes)
+  return new CappedLogWritable(filePath, maxBytes, secret)
 }

@@ -34,8 +34,9 @@ export interface LinuxControllerEndpoint {
 }
 
 interface LinuxHelperCommand {
-  command: 'ping' | 'start' | 'stop' | 'maintenance' | 'restore' | 'capabilities'
+  command: 'ping' | 'start' | 'stop' | 'maintenance' | 'restore' | 'capabilities' | 'cleanup'
   hash?: string
+  proxyPort?: number
   workDir?: string
   logPath?: string
   controllerHost?: string
@@ -157,6 +158,7 @@ async function writeHelperRequest(command: LinuxHelperCommand): Promise<LinuxHel
     `REQUEST_ID=${requestId}`,
     `COMMAND=${command.command}`,
     `HASH=${command.hash || ''}`,
+    `PROXY_PORT=${command.proxyPort ?? 0}`,
     `USER_DATA_DIR_B64=${encodeField(userDataDir)}`,
     `WORK_DIR_B64=${encodeField(command.workDir || mihomoWorkDir())}`,
     `LOG_PATH_B64=${encodeField(command.logPath || coreLogPath())}`,
@@ -189,11 +191,13 @@ async function startHelperServiceWithPkexec(): Promise<void> {
   await execFilePromise('pkexec', ['sh', '-c', command], { windowsHide: true })
 }
 
-function shouldPromptLinuxHelperServiceRepair(): boolean {
+function shouldPromptLinuxHelperServiceRepair(maintenance: boolean): boolean {
   const choice = dialog.showMessageBoxSync({
     type: 'info',
-    title: i18next.t('tun.permissions.serviceTitle'),
-    message: i18next.t('tun.permissions.linuxServiceMessage'),
+    title: i18next.t(maintenance ? 'mihomo.authorizeTitle' : 'tun.permissions.serviceTitle'),
+    message: i18next.t(
+      maintenance ? 'mihomo.authorizeMessage' : 'tun.permissions.linuxServiceMessage'
+    ),
     buttons: [i18next.t('common.confirm'), i18next.t('common.cancel')],
     defaultId: 0,
     cancelId: 1
@@ -205,20 +209,20 @@ function shouldPromptLinuxHelperServiceRepair(): boolean {
 async function pingHelper(): Promise<boolean> {
   try {
     const response = await writeHelperRequest({ command: 'ping' })
-    return response.status === 'ok'
+    return response.status === 'ok' && response.message === 'pong-v2'
   } catch {
     return false
   }
 }
 
-export async function ensureLinuxCoreHelperService(): Promise<void> {
+export async function ensureLinuxCoreHelperService(maintenance = false): Promise<void> {
   if (!shouldUseLinuxElevatedCoreHelper()) return
 
   if ((await isHelperServiceActive()) && (await pingHelper())) {
     return
   }
 
-  if (!shouldPromptLinuxHelperServiceRepair()) {
+  if (!shouldPromptLinuxHelperServiceRepair(maintenance)) {
     throw new Error(i18next.t('tun.permissions.failed'))
   }
 
@@ -274,8 +278,8 @@ export async function stopLinuxElevatedCore(): Promise<void> {
 }
 
 export async function linuxCoreMaintenance(
-  command: 'maintenance' | 'restore' | 'capabilities',
-  options: Pick<LinuxHelperCommand, 'controllerPort' | 'secret' | 'hash'> = {}
+  command: 'maintenance' | 'restore' | 'capabilities' | 'cleanup',
+  options: Pick<LinuxHelperCommand, 'controllerPort' | 'secret' | 'hash' | 'proxyPort'> = {}
 ): Promise<void> {
   if (!shouldUseLinuxElevatedCoreHelper() || !(await isHelperServiceActive()))
     throw new Error('Linux core helper unavailable')

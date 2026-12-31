@@ -7,10 +7,8 @@ export const checkInterval = 12 * hour
 export const assessment = 5 * minute
 
 export function retryDelay(failures: number, random = Math.random()): number {
-  return (
-    Math.min(12 * hour, 30 * minute * 2 ** Math.min(5, Math.max(0, failures - 1))) *
-    (0.95 + 0.1 * random)
-  )
+  const interval = failures >= 5 ? checkInterval : 30 * minute * 2 ** Math.max(0, failures - 1)
+  return Math.min(checkInterval, interval * (0.95 + 0.1 * random))
 }
 
 interface Activity {

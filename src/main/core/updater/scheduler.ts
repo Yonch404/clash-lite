@@ -7,8 +7,8 @@ interface SchedulerOptions {
   write: (state: UpdateState) => Promise<void>
   available: () => boolean
   window: (since: number) => 'wait' | 'idle' | 'force'
-  check: () => Promise<{ current: string; latest: string }>
-  install: (target: string, manual: boolean) => Promise<void>
+  check: () => Promise<{ current: string; latest: string; proxyPort?: number }>
+  install: (target: string, manual: boolean, proxyPort?: number) => Promise<void>
   notify: (reason: 'deadline' | 'permission', target: string) => void
   changed: () => void
   log: (error: unknown) => void
@@ -50,11 +50,28 @@ export class CoreUpdateScheduler {
     return this.state
   }
 
-  start(): void {
+  start(coldStart = false): void {
     if (this.active) return
     this.active = true
-    this.earliest = Date.now() + Math.floor((5 + Math.random() * 5) * minute)
+    const started = Date.now()
+    this.earliest = started + Math.floor((5 + Math.random() * 5) * minute)
     this.schedule()
+    // A previously confirmed overdue release must also reach short sessions.
+    // Avoid doing this when taking over a detached, possibly busy proxy.
+    if (coldStart)
+      void this.load()
+        .then((state) => {
+          if (
+            state.pendingSince &&
+            started - state.pendingSince >= 7 * day &&
+            this.active &&
+            !this.suspended
+          ) {
+            this.earliest = started + 30000
+            this.schedule()
+          }
+        })
+        .catch(this.options.log)
   }
 
   stop(): void {
@@ -162,7 +179,7 @@ export class CoreUpdateScheduler {
     this.options.changed()
     let state = previous
     try {
-      const { current, latest } = await this.options.check()
+      const { current, latest, proxyPort } = await this.options.check()
       if (!this.available()) return 'waiting'
       state = observeVersion(previous, current, latest, Date.now())
       await this.save(state)
@@ -188,7 +205,7 @@ export class CoreUpdateScheduler {
       this.warning = undefined
       this.phase = 'installing'
       this.options.changed()
-      await this.options.install(target, this.manual)
+      await this.options.install(target, this.manual, proxyPort)
       await this.save({
         ...initialState(),
         lastCheckedAt: Date.now(),

@@ -87,7 +87,7 @@ async function fetchLatestFromReleaseApi(): Promise<IAppVersion> {
 export async function getUpdateResource<T>(
   url: string,
   options: Omit<chromeRequest.RequestOptions, 'method' | 'body' | 'proxy'>
-): Promise<chromeRequest.Response<T>> {
+): Promise<chromeRequest.Response<T> & { proxyPort?: number }> {
   const proxies = await getUpdateRequestProxies()
   let lastError: unknown
 
@@ -95,7 +95,7 @@ export async function getUpdateResource<T>(
     try {
       const res = await chromeRequest.get<T>(url, { ...options, proxy, httpsOnly: true })
       ensureSuccessStatus(res)
-      return res
+      return { ...res, proxyPort: proxy ? proxy.port : undefined }
     } catch (error) {
       lastError = error
       await appLogger.warn(

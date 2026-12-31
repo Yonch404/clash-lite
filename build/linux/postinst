@@ -46,7 +46,13 @@ RestartSec=1s
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload >/dev/null 2>&1 || true
-    systemctl enable --now clash-lite-core-helper.service >/dev/null 2>&1 || true
+    systemctl enable clash-lite-core-helper.service >/dev/null 2>&1 || true
+    # Pick up the new helper protocol without stopping a running TUN session.
+    if compgen -G '/run/clash-lite-core/state/core-*.pid' >/dev/null; then
+        systemctl start clash-lite-core-helper.service >/dev/null 2>&1 || true
+    else
+        systemctl restart clash-lite-core-helper.service >/dev/null 2>&1 || true
+    fi
 fi
 
 if hash update-mime-database 2>/dev/null; then

@@ -21,7 +21,7 @@ import {
 import { createCappedLogWritableStream } from '../utils/logFile'
 import { managerLogger } from '../utils/logger'
 import { stopWindowsSuccessor } from './updater/windowsProcess'
-import { restoreBackup, fingerprint } from './updater/recovery'
+import { clearInterruptedDownload, restoreBackup, fingerprint } from './updater/recovery'
 import { checkAdminPrivileges } from './admin'
 
 const execFilePromise = promisify(execFile)
@@ -30,16 +30,16 @@ const WINDOWS_CORE_TASK_NAME = 'ClashLiteCore'
 const WINDOWS_CONTROLLER_HOST = '127.0.0.1'
 const WINDOWS_CONTROLLER_PORT = 19090
 const CORE_HELPER_ARG = '--clash-lite-core-helper'
-const ADMIN_RESTART_ARG = '--admin-restart-for-tun'
 
 export interface WindowsCoreHelperRequest {
   maintenance?: boolean
+  proxyPort?: number
+  cleanup?: boolean
   restoreHash?: string
   workDir: string
   controllerHost: string
   controllerPort: number
   secret: string
-  logPath: string
   cpuPriority: string
   createdAt: number
 }
@@ -87,35 +87,11 @@ function getTaskWorkingDirectory(): string {
   return process.defaultApp ? app.getAppPath() : path.dirname(exePath())
 }
 
-function isSamePath(left: string, right: string): boolean {
-  try {
-    return path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase()
-  } catch {
-    return false
-  }
-}
-
-function hasExplicitElectronAppArgument(args: string[]): boolean {
-  if (!process.defaultApp) return true
-
-  const appPath = app.getAppPath()
-  return args.some((arg) => {
-    if (!arg || arg.startsWith('-')) return false
-    return isSamePath(arg, appPath)
-  })
-}
-
 function getHelperTaskArguments(): string {
-  const args = process.argv
-    .slice(1)
-    .filter((arg) => arg !== CORE_HELPER_ARG && arg !== ADMIN_RESTART_ARG)
-
-  if (process.defaultApp && !hasExplicitElectronAppArgument(args)) {
-    args.unshift(app.getAppPath())
-  }
-
-  args.push(CORE_HELPER_ARG)
-  return args.map(quoteWindowsArgument).join(' ')
+  // Never persist incoming deep links or incidental CLI flags in a privileged task.
+  return process.defaultApp
+    ? quoteWindowsArgument(app.getAppPath()) + ' ' + CORE_HELPER_ARG
+    : CORE_HELPER_ARG
 }
 
 function getTaskXml(): string {
@@ -257,7 +233,7 @@ async function createTaskElevated(taskFilePath: string): Promise<void> {
   )
 }
 
-async function installTask(): Promise<void> {
+async function installTask(maintenance: boolean): Promise<void> {
   await mkdir(dataDir(), { recursive: true })
   const taskFilePath = path.join(dataDir(), 'windows-core-task.xml')
   await writeFile(taskFilePath, Buffer.from(`\ufeff${getTaskXml()}`, 'utf16le'))
@@ -276,8 +252,8 @@ async function installTask(): Promise<void> {
 
   const choice = dialog.showMessageBoxSync({
     type: 'info',
-    title: i18next.t('tun.permissions.serviceTitle'),
-    message: i18next.t('tun.permissions.serviceMessage'),
+    title: i18next.t(maintenance ? 'mihomo.authorizeTitle' : 'tun.permissions.serviceTitle'),
+    message: i18next.t(maintenance ? 'mihomo.authorizeMessage' : 'tun.permissions.serviceMessage'),
     buttons: [i18next.t('common.confirm'), i18next.t('common.cancel')],
     defaultId: 0,
     cancelId: 1
@@ -290,11 +266,11 @@ async function installTask(): Promise<void> {
   await createTaskElevated(taskFilePath)
 }
 
-export async function ensureWindowsElevatedCoreTask(): Promise<void> {
+export async function ensureWindowsElevatedCoreTask(maintenance = false): Promise<void> {
   if (process.platform !== 'win32') return
   if (await isTaskCurrent()) return
 
-  await installTask()
+  await installTask(maintenance)
 
   if (!(await isTaskCurrent())) {
     throw new Error(i18next.t('tun.permissions.failed'))
@@ -309,10 +285,12 @@ export async function writeWindowsCoreHelperRequest(
 }
 
 export async function startWindowsElevatedCore(request: WindowsCoreHelperRequest): Promise<void> {
-  await ensureWindowsElevatedCoreTask()
+  if (request.maintenance) {
+    if (!(await isTaskCurrent())) throw new Error('Windows maintenance task unavailable')
+  } else await ensureWindowsElevatedCoreTask()
   await stopWindowsElevatedCore()
   await new Promise((resolve) => setTimeout(resolve, 500))
-  await writeWindowsCoreHelperRequest(request)
+  await writeWindowsCoreHelperRequest({ ...request, createdAt: Date.now() })
 
   await managerLogger.info(
     `Starting Windows elevated core task ${WINDOWS_CORE_TASK_NAME} with helper args: ${getHelperTaskArguments()}, cwd: ${getTaskWorkingDirectory()}`
@@ -323,16 +301,18 @@ export async function startWindowsElevatedCore(request: WindowsCoreHelperRequest
   })
 }
 
-export async function restoreWindowsCore(hash: string): Promise<void> {
+export async function restoreWindowsCore(hash?: string): Promise<void> {
   if (!(await isTaskCurrent())) throw new Error('Windows core helper unavailable')
-  const request = { restoreHash: hash, createdAt: Date.now() }
+  const request = { cleanup: !hash, restoreHash: hash, createdAt: Date.now() }
   await writeFile(windowsCoreHelperRequestPath(), JSON.stringify(request), 'utf8')
   await execFilePromise('schtasks.exe', ['/run', '/tn', WINDOWS_CORE_TASK_NAME], {
     windowsHide: true
   })
   for (let n = 0; n < 80; n++) {
     await new Promise((resolve) => setTimeout(resolve, 125))
-    if ((await fingerprint(mihomoCorePath('mihomo')).catch(() => '')) === hash) return
+    if (!hash) {
+      if (!existsSync(path.join(mihomoCoreDir(), 'meta-update'))) return
+    } else if ((await fingerprint(mihomoCorePath('mihomo')).catch(() => '')) === hash) return
   }
   throw new Error('Windows core recovery timed out')
 }
@@ -379,6 +359,11 @@ export async function runWindowsCoreHelper(): Promise<void> {
   const core = mihomoCorePath('mihomo')
   if (!Number.isFinite(request.createdAt) || Math.abs(Date.now() - request.createdAt) > 60000)
     throw new Error('Expired core request')
+  if (request.cleanup === true) {
+    await clearInterruptedDownload(core)
+    app.exit(0)
+    return
+  }
   if (request.restoreHash !== undefined) {
     await restoreBackup(core, request.restoreHash)
     app.exit(0)
@@ -399,11 +384,21 @@ export async function runWindowsCoreHelper(): Promise<void> {
   await writeFile(pidFile, String(process.pid), 'utf8')
   await writeFile(pidFile + '.active', '1', 'utf8')
 
+  const port = request.proxyPort ?? 0
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid proxy port')
+  const maintenanceConfig = port
+    ? {
+        'log-level': 'silent',
+        mode: 'rule',
+        proxies: [{ name: 'Lite', type: 'http', server: '127.0.0.1', port }],
+        rules: ['MATCH,Lite']
+      }
+    : { 'log-level': 'silent', mode: 'direct' }
   const args = [
     '-d',
     request.maintenance ? path.join(mihomoCoreDir(), 'maintenance') : request.workDir,
     ...(request.maintenance
-      ? ['-config', Buffer.from('mode: direct\nlog-level: silent').toString('base64')]
+      ? ['-config', Buffer.from(JSON.stringify(maintenanceConfig)).toString('base64')]
       : []),
     '-ext-ctl',
     `${request.controllerHost}:${request.controllerPort}`,
@@ -431,8 +426,8 @@ export async function runWindowsCoreHelper(): Promise<void> {
     }
   }
 
-  const stdout = createCappedLogWritableStream(coreLogPath)
-  const stderr = createCappedLogWritableStream(coreLogPath)
+  const stdout = createCappedLogWritableStream(coreLogPath, undefined, request.secret)
+  const stderr = createCappedLogWritableStream(coreLogPath, undefined, request.secret)
   child.stdout?.pipe(stdout)
   child.stderr?.pipe(stderr)
 
@@ -447,11 +442,11 @@ export async function runWindowsCoreHelper(): Promise<void> {
 
   const watchdog = request.maintenance
     ? setTimeout(() => {
-        void rm(pidFile, { force: true })
+        void rm(pidFile, { force: true }).catch(() => shutdown())
       }, 160000)
     : undefined
-  const watcher = watch(dataDir(), () => {
-    if (existsSync(pidFile)) return
+  const watcher = watch(dataDir(), (_event, file) => {
+    if ((file && file !== path.basename(pidFile)) || existsSync(pidFile)) return
     watcher.close()
     if (child.exitCode === null) shutdown()
     else

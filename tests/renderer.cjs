@@ -24,6 +24,8 @@ const responses = {
   getProfileConfig: state.profileConfig,
   getControledMihomoConfig: state.controledMihomoConfig,
   isCoreReady: false,
+  mihomoVersion: { version: 'v1.19.35', meta: true },
+  coreUpdateStatus: { phase: 'idle', pendingVersion: 'v1.19.36', needsPermission: false },
   mihomoGroupSummaries: []
 }
 const channels = readFileSync('src/preload/index.ts', 'utf8')
@@ -86,6 +88,31 @@ async function render(mode, theme) {
       if (theme === 'dark') assert.notEqual(colors.base, colors.background)
       else assert.match(colors.shadow, /rgba\(0, 0, 0, 0\.\d+\)/)
       assert.notEqual(colors.hover, colors.base)
+      if (mode === 'light') {
+        await wc.executeJavaScript("location.hash='/mihomo'")
+        const waitForText = async (value) => {
+          for (let i = 0; i < 80; i++) {
+            if (
+              await wc.executeJavaScript(
+                'document.body.innerText.includes(' + JSON.stringify(value) + ')'
+              )
+            )
+              return
+            await delay(50)
+          }
+          assert.fail(await wc.executeJavaScript('document.body.innerText.slice(0,400)'))
+        }
+        await waitForText('v1.19.36')
+        await waitForText('v1.19.35')
+        wc.send('core-update-status', {
+          phase: 'installing',
+          pendingVersion: 'v1.19.36',
+          needsPermission: false
+        })
+        await waitForText('Updating')
+        wc.send('core-update-status', { phase: 'idle', needsPermission: false })
+        await waitForText('Automatic updates are enabled')
+      }
       return colors
     }
     throw new Error(

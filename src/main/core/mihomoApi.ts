@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'timers/promises'
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios'
 import WebSocket from 'ws'
 import { getAppConfig, getControledMihomoConfig, hasUsableCurrentProfile } from '../config'
@@ -56,6 +57,8 @@ async function getMihomoApiConnection(): Promise<MihomoApiConnection> {
       displayKey: `tcp:${baseURL}`,
       axiosConfig: {
         baseURL,
+        proxy: false,
+        maxRedirects: 0,
         timeout: 15000,
         headers: authHeaders
       },
@@ -83,6 +86,8 @@ async function getMihomoApiConnection(): Promise<MihomoApiConnection> {
         displayKey: `tcp:${baseURL}`,
         axiosConfig: {
           baseURL,
+          proxy: false,
+          maxRedirects: 0,
           timeout: 15000,
           headers: authHeaders
         },
@@ -101,6 +106,8 @@ async function getMihomoApiConnection(): Promise<MihomoApiConnection> {
     displayKey: `socket:${socketPath}`,
     axiosConfig: {
       baseURL: 'http://localhost',
+      proxy: false,
+      maxRedirects: 0,
       socketPath,
       timeout: 15000
     },
@@ -493,13 +500,39 @@ export const mihomoGroupDelay = async (group: string, url?: string): Promise<IMi
   })
 }
 
-// Only the lifecycle manager may issue a native upgrade. An HTTP 200 precedes the exec.
+// A successful response precedes exec. On Windows the socket can also reset
+// before the response reaches us. Never repeat the POST to resolve ambiguity.
 export async function requestMihomoUpgrade(
+  previous: string,
   signal: AbortSignal,
   worker?: AxiosInstance
-): Promise<void> {
+): Promise<string> {
   const instance = worker ?? (await getAxios())
-  await instance.post('/upgrade?channel=release', undefined, { timeout: 120000, signal })
+  let transportError: unknown
+  try {
+    await instance.post('/upgrade?channel=release', undefined, { timeout: 120000, signal })
+  } catch (error) {
+    signal.throwIfAborted()
+    if (axios.isAxiosError(error) && error.response)
+      throw new Error(error.response.data?.message || error.message)
+    if (!error || typeof error !== 'object' || !('code' in error)) throw error
+    transportError = error
+  }
+  const deadline = Date.now() + 15000
+  do {
+    await delay(250, undefined, { signal })
+    try {
+      const options = { timeout: 1000, signal }
+      // The app client unwraps response.data, the short-lived one uses plain Axios.
+      const { version } = worker
+        ? (await worker.get<IMihomoVersion>('/version', options)).data
+        : await instance.get<never, IMihomoVersion>('/version', options)
+      if (version && version !== previous) return version
+    } catch {
+      signal.throwIfAborted()
+    }
+  } while (Date.now() < deadline)
+  throw transportError ?? new Error('Timed out waiting for the updated Mihomo controller')
 }
 
 export const mihomoHotReloadConfig = async (): Promise<void> =>

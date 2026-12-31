@@ -13,6 +13,25 @@ Clash Lite is published as an independent application with its own data director
 - Uses the default theme and removes user theme editing and shortcut settings.
 - Removes rules management, external resources, overrides, DNS overrides, sniffer overrides, Sub-Store, WebDAV backup, Gist runtime sync, SSID-based direct mode, and tray click swapping.
 
+## Mihomo updates
+
+While the desktop process is running, Clash Lite automatically checks the official
+Mihomo stable channel every 12 hours. Checks start 5–10 minutes after the core is ready.
+A pending release older than seven days is rechecked after 30 seconds on a cold start.
+The client update preference has no effect on core updates. Lightweight mode resumes
+checks when the desktop app next starts.
+
+Clash Lite prefers locked or idle sessions with low proxy traffic. After 72 hours the
+idle threshold drops to three minutes. After seven days, the next eligible session
+receives a 60-second warning before installation. Mihomo restarts itself during an
+upgrade, which can interrupt existing connections. Use the Mihomo page to update
+immediately or grant system permission if the installation directory requires it.
+
+The built-in `POST /upgrade?channel=release` endpoint handles downloads and replacement.
+Lite checks the new version, configuration and runtime status and uses Mihomo's verified
+backup for recovery. The bundled version in `scripts/resources.json` is the initial
+version for a new installation.
+
 ## Configuration Policy
 
 Clash Lite avoids rewriting subscription-provided runtime settings for removed features. The controlled runtime configuration is limited to the remaining application-owned settings. Removed features have no visible entries and no background runtime hooks.

@@ -284,14 +284,20 @@ process_request() {
     maintenance)
       # Isolated native upgrade endpoint for a read-only installation without TUN.
       # Neither the executable nor the configuration can be supplied by the caller.
-      if ! is_number "$controller_port" || [ "$controller_port" -lt 1024 ] || [ "$controller_port" -gt 65535 ] ||
+      proxy_port=$(get_field PROXY_PORT "$request_file")
+      if ! is_number "$proxy_port" || [ "${#proxy_port}" -gt 5 ] || [ "$proxy_port" -gt 65535 ] ||
+         ! is_number "$controller_port" || [ "$controller_port" -lt 1024 ] || [ "$controller_port" -gt 65535 ] ||
          ! printf '%s' "$secret" | grep -Eq '^[0-9a-f]{64}$' || [ -s "$STATE_DIR/core-$uid.pid" ]; then
         write_status "$uid" "$gid" "$request_id" error "invalid maintenance request or core busy"
       else
         work="$STATE_DIR/maintenance-$uid"
         mkdir -p "$work"
         chmod 0700 "$work"
-        printf 'mode: direct\nlog-level: silent\n' > "$work/config.yaml"
+        if [ "$proxy_port" -gt 0 ]; then
+          printf 'mode: rule\nlog-level: silent\nproxies:\n  - {name: Lite, type: http, server: 127.0.0.1, port: %s}\nrules:\n  - MATCH,Lite\n' "$proxy_port" > "$work/config.yaml"
+        else
+          printf 'mode: direct\nlog-level: silent\n' > "$work/config.yaml"
+        fi
         nohup "$CORE_PATH" -d "$work" -ext-ctl "127.0.0.1:$controller_port" -secret "$secret" >/dev/null 2>&1 &
         pid=$!
         echo "$pid" > "$STATE_DIR/core-$uid.pid"
@@ -301,6 +307,16 @@ process_request() {
           rm -f "$STATE_DIR/core-$uid.pid"
         fi) </dev/null >/dev/null 2>&1 &
         write_status "$uid" "$gid" "$request_id" ok "maintenance" "$pid"
+      fi
+      ;;
+    cleanup)
+      temp="$RESOURCES_DIR/sidecar/meta-update"
+      if [ ! -L "$temp" ] && [ -d "$temp" ] &&
+         find "$temp" -maxdepth 1 -regextype posix-extended -type f -regex '.*/mihomo-linux-(amd64-v[1-4]|arm64)(-v[0-9]+\.[0-9]+\.[0-9]+\.gz)?' -delete &&
+         rmdir -- "$temp"; then
+        write_status "$uid" "$gid" "$request_id" ok "cleaned"
+      else
+        write_status "$uid" "$gid" "$request_id" error "cannot clean staging directory"
       fi
       ;;
     restore|capabilities)
@@ -321,7 +337,7 @@ process_request() {
       fi
       ;;
     ping)
-      write_status "$uid" "$gid" "$request_id" ok "pong"
+      write_status "$uid" "$gid" "$request_id" ok "pong-v2"
       ;;
     stop)
       if [ -n "$user_data_dir" ] && validate_request_paths "$uid" "$user_entry" "$user_data_dir" "${work_dir:-$user_data_dir/work}" "${log_path:-$user_data_dir/logs/core.log}"; then

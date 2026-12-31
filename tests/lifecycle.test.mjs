@@ -32,10 +32,10 @@ mockMain({
   ),
   './process': stubs('cleanupSocketFile verifyProcessOwner waitForCoreReady'),
   './windowsElevated': stubs(
-    'getWindowsControllerEndpoint startWindowsElevatedCore stopWindowsElevatedCore'
+    'getWindowsControllerEndpoint restoreWindowsCore startWindowsElevatedCore stopWindowsElevatedCore'
   ),
   './linuxElevated': stubs(
-    'getLinuxControllerEndpoint shouldUseLinuxElevatedCoreHelper startLinuxElevatedCore stopLinuxElevatedCore'
+    'getLinuxControllerEndpoint linuxCoreMaintenance shouldUseLinuxElevatedCoreHelper startLinuxElevatedCore stopLinuxElevatedCore'
   ),
   './dns': { getDefaultDevice: noop }
 })
