@@ -83,7 +83,7 @@ async function fetchLatestFromReleaseApi(): Promise<IAppVersion> {
   }
 }
 
-async function getUpdateResource<T>(
+export async function getUpdateResource<T>(
   url: string,
   options: Omit<chromeRequest.RequestOptions, 'method' | 'body' | 'proxy'>
 ): Promise<chromeRequest.Response<T>> {
@@ -116,7 +116,7 @@ async function getUpdateRequestProxies(): Promise<(UpdateProxy | false)[]> {
   return [{ protocol: 'http', host: '127.0.0.1', port }, false]
 }
 
-function getUpdateHeaders(accept: string): Record<string, string> {
+export function getUpdateHeaders(accept: string): Record<string, string> {
   return {
     Accept: accept,
     'Accept-Encoding': 'identity',

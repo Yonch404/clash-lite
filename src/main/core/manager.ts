@@ -35,6 +35,7 @@ import {
   requestMihomoUpgrade,
   mihomoVersion
 } from './mihomoApi'
+import { isNewer, stableVersion } from './updater/version'
 import { checkBackup, fingerprint, journal, IncompatibleCore } from './updater/recovery'
 import { generateProfile } from './factory'
 import {
@@ -1031,6 +1032,7 @@ async function upgradeRunningCore(
 ): Promise<void> {
   const { canReplaceCore, withMaintenanceCore, restoreCore } = await import('./updater/privilege')
   const { version } = await mihomoVersion()
+  if (!isNewer(target, version)) throw new Error('already using latest version')
   const file = config.corePath
   const record = journal(dataDir())
   if (await record.read()) throw new Error('Previous core update requires recovery')
@@ -1060,7 +1062,7 @@ async function upgradeRunningCore(
   try {
     const changed = needsHelper ? await withMaintenanceCore(manual, signal, run) : await run()
     current()
-    if (target && changed !== target) throw new Error('Unexpected Mihomo release ' + changed)
+    if (stableVersion(changed) !== target) throw new Error('Unexpected Mihomo release ' + changed)
     await checkBackup(file, hash)
     await checkProfileConfig(config.configPath)
     current()
@@ -1126,7 +1128,7 @@ export async function recoverInterruptedUpgrade(): Promise<void> {
   await record.clear()
 }
 
-export function upgradeCore(target = '', manual = true): Promise<void> {
+export function upgradeCore(target: string, manual: boolean): Promise<void> {
   ensureNotShuttingDown()
   if (pendingUpgrade) return pendingUpgrade
   const operation = coreOperationVersion
