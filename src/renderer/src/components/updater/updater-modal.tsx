@@ -29,7 +29,7 @@ const UpdaterModal: React.FC<Props> = (props) => {
   const { t } = useTranslation()
 
   useEffect(() => {
-    const handler = (_e: Electron.IpcRendererEvent, ...args: unknown[]): void => {
+    const handler = (_e: undefined, ...args: unknown[]): void => {
       setProgress(args[0] as { status: 'downloading' | 'verifying'; percent?: number })
     }
     window.electron.ipcRenderer.on('updateDownloadProgress', handler)

@@ -45,11 +45,9 @@ import { triggerSysProxy } from '../sys/sysproxy'
 import { syncConfiguredSysProxy } from '../runtime/networkGuard'
 import { checkUpdate, downloadAndInstallUpdate } from '../resolve/autoUpdater'
 import {
-  getFilePath,
+  selectProfileFile,
   openFile,
   openUWPTool,
-  readImageFileDataURL,
-  readTextFile,
   resetAppConfig,
   setNativeTheme,
   setupFirewall
@@ -58,10 +56,17 @@ import { getRuntimeConfig, getRuntimeConfigStr } from '../core/factory'
 import { exportLocalBackup, importLocalBackup } from '../resolve/backup'
 import { getInterfaces } from '../sys/interface'
 import { copyEnv, updateTrayIcon } from '../resolve/tray'
-import { closeMainWindow, mainWindow, showMainWindow, triggerMainWindow } from '../window'
+import {
+  closeMainWindow,
+  mainWindow,
+  trustedRenderer,
+  showMainWindow,
+  triggerMainWindow
+} from '../window'
 import { applyTheme } from '../resolve/theme'
 import { startMonitor } from '../resolve/trafficMonitor'
 import { addProfileUpdater, removeProfileUpdater } from '../core/profileUpdater'
+import { checkArguments } from './ipcGuard'
 import { getImageDataURL } from './image'
 import { get as httpGet, measureNetworkLatency } from './chromeRequest'
 import { logDir } from './dirs'
@@ -88,11 +93,12 @@ function wrapAsync<T extends AsyncFn>(
 
 function registerHandlers(handlers: Record<string, AsyncFn | SyncFn>, async = true): void {
   for (const [channel, handler] of Object.entries(handlers)) {
-    if (async) {
-      ipcMain.handle(channel, (_e, ...args) => wrapAsync(handler as AsyncFn)(...args))
-    } else {
-      ipcMain.handle(channel, (_e, ...args) => (handler as SyncFn)(...args))
-    }
+    const invoke = async ? wrapAsync(handler as AsyncFn) : handler
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!trustedRenderer(event)) throw new Error('Untrusted IPC sender')
+      checkArguments(channel, args)
+      return invoke(...args)
+    })
   }
 }
 
@@ -214,7 +220,7 @@ const asyncHandlers: Record<string, AsyncFn> = {
   // File
   getRuntimeConfig,
   getRuntimeConfigStr,
-  readTextFile,
+  selectProfileFile,
   // Core
   restartCore,
   mihomoHotReloadConfig,
@@ -238,7 +244,6 @@ const asyncHandlers: Record<string, AsyncFn> = {
   fetchIPInfo,
   measureLatency,
   getImageDataURL,
-  readImageFileDataURL,
   changeLanguage,
   setTitleBarOverlay
 }
@@ -246,7 +251,6 @@ const asyncHandlers: Record<string, AsyncFn> = {
 const syncHandlers: Record<string, SyncFn> = {
   resetAppConfig,
   isCoreReady,
-  getFilePath,
   openFile,
   getInterfaces,
   setNativeTheme,

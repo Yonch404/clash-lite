@@ -7,7 +7,7 @@ import os from 'os'
 import { existsSync } from 'fs'
 import chokidar, { FSWatcher } from 'chokidar'
 import { app, ipcMain } from 'electron'
-import { mainWindow } from '../window'
+import { mainWindow, trustedRenderer } from '../window'
 import { getAppConfig, getControledMihomoConfig, hasUsableCurrentProfile } from '../config'
 import {
   dataDir,
@@ -181,9 +181,11 @@ export function initCoreWatcher(): void {
 
   // 监听 restartCore 事件（用于 DNS 状态恢复等场景，避免循环依赖）
   ipcMain.removeAllListeners('restartCore')
-  ipcMain.on('restartCore', async () => {
-    await restartCore()
-    mainWindow?.webContents.send('appConfigUpdated')
+  ipcMain.on('restartCore', (event?: Electron.IpcMainEvent) => {
+    if (event && !trustedRenderer(event)) return
+    void restartCore()
+      .then(() => mainWindow?.webContents.send('appConfigUpdated'))
+      .catch((error) => managerLogger.warn('Restart failed', error))
   })
 }
 

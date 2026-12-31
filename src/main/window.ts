@@ -1,14 +1,32 @@
 import { readFile, mkdir, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
+import { pathToFileURL } from 'url'
 import { app, BrowserWindow, Menu, screen, shell } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import icon from '../../resources/app-icon.png?asset'
+import { sameDocument, webUrl } from './utils/ipcGuard'
 import { getAppConfig } from './config'
 import { quitWithoutCore, stopCoreForExit } from './core/manager'
 import { triggerSysProxy } from './sys/sysproxy'
 import { hideDockIcon, showDockIcon } from './resolve/tray'
 
 export let mainWindow: BrowserWindow | null = null
+function rendererUrl(): string {
+  return (
+    (is.dev && process.env.ELECTRON_RENDERER_URL) ||
+    pathToFileURL(join(__dirname, '../renderer/index.html')).href
+  )
+}
+
+export function trustedRenderer(
+  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent
+): boolean {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents)
+    return false
+  const frame = event.senderFrame
+  return !!frame && frame === event.sender.mainFrame && sameDocument(frame.url, rendererUrl())
+}
+
 let quitTimeout: NodeJS.Timeout | null = null
 
 const DEFAULT_WINDOW_WIDTH = 800
@@ -69,7 +87,9 @@ export async function createWindow(): Promise<void> {
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
       spellcheck: false,
-      sandbox: false,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
       devTools: true
     }
   })
@@ -190,8 +210,15 @@ function setupWindowEvents(
     await stopCoreForExit()
   })
 
+  window.webContents.on('will-navigate', (event) => {
+    if (!sameDocument(event.url, rendererUrl())) event.preventDefault()
+  })
+  window.webContents.on('will-redirect', (event) => {
+    if (!sameDocument(event.url, rendererUrl())) event.preventDefault()
+  })
+  window.webContents.on('will-attach-webview', (event) => event.preventDefault())
   window.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (webUrl(details.url)) void shell.openExternal(details.url).catch(() => {})
     return { action: 'deny' }
   })
 }

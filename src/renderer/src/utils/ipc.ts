@@ -60,9 +60,7 @@ interface IpcApi {
   // File
   getRuntimeConfig: () => Promise<IMihomoConfig>
   getRuntimeConfigStr: () => Promise<string>
-  getFilePath: (ext: string[], title?: string, filterName?: string) => Promise<string[] | undefined>
-  readTextFile: (filePath: string) => Promise<string>
-  readImageFileDataURL: (filePath: string) => Promise<string>
+  selectProfileFile: () => Promise<{ name: string; content: string } | undefined>
   openFile: (type: 'profile', id: string) => Promise<void>
   // Core
   isCoreReady: () => Promise<boolean>
@@ -159,9 +157,7 @@ export const {
   // File
   getRuntimeConfig,
   getRuntimeConfigStr,
-  getFilePath,
-  readTextFile,
-  readImageFileDataURL,
+  selectProfileFile,
   openFile,
   // Core
   isCoreReady,

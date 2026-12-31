@@ -16,7 +16,7 @@ mockMain({
     hasUsableCurrentProfile: async () => true
   },
   '../utils/logger': { proxyLogger: { error: noop }, managerLogger: { warn: noop, info: noop } },
-  '../window': { mainWindow: null },
+  '../window': { mainWindow: null, trustedRenderer: () => false },
   '../utils/dirs': stubs(
     'dataDir coreLogPath mihomoCoreDir mihomoCorePath mihomoProfileWorkDir mihomoTestDir mihomoWorkConfigPath mihomoWorkDir'
   ),

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'fs'
 import path from 'path'
 import { is } from '@electron-toolkit/utils'
 import { app } from 'electron'
+import { safeProfileId } from './profileId'
 
 export const homeDir = app.getPath('home')
 
@@ -85,6 +86,7 @@ export function profilesDir(): string {
 }
 
 export function profilePath(id: string): string {
+  if (!safeProfileId(id)) throw new Error('Invalid profile id')
   return path.join(profilesDir(), `${id}.yaml`)
 }
 
@@ -93,6 +95,7 @@ export function mihomoWorkDir(): string {
 }
 
 export function mihomoProfileWorkDir(id: string | undefined): string {
+  if (id && !safeProfileId(id)) throw new Error('Invalid profile id')
   return path.join(mihomoWorkDir(), id || 'default')
 }
 

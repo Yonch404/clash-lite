@@ -1,6 +1,6 @@
-import { webUtils } from 'electron'
+export {}
 
-type IpcListener = (event: Electron.IpcRendererEvent, ...args: unknown[]) => void
+type IpcListener = (event: undefined, ...args: unknown[]) => void
 
 interface SafeIpcRenderer {
   invoke: (channel: string, ...args: unknown[]) => Promise<unknown>
@@ -20,6 +20,5 @@ interface ElectronAPI {
 declare global {
   interface Window {
     electron: ElectronAPI
-    api: { webUtils: typeof webUtils }
   }
 }

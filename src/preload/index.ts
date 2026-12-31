@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 
 // 允许的 invoke channels 白名单
 const validInvokeChannels = [
@@ -48,9 +48,7 @@ const validInvokeChannels = [
   // File
   'getRuntimeConfig',
   'getRuntimeConfigStr',
-  'getFilePath',
-  'readTextFile',
-  'readImageFileDataURL',
+  'selectProfileFile',
   'openFile',
   // Core
   'isCoreReady',
@@ -115,16 +113,17 @@ type InvokeChannel = (typeof validInvokeChannels)[number]
 type ListenChannel = (typeof validListenChannels)[number]
 type SendChannel = (typeof validSendChannels)[number]
 
-type IpcListener = (event: Electron.IpcRendererEvent, ...args: unknown[]) => void
+type IpcListener = (event: undefined, ...args: unknown[]) => void
 const listenerMap = new Map<ListenChannel, Set<IpcListener>>()
-const nativeListenerMap = new Map<ListenChannel, IpcListener>()
+type NativeListener = (event: Electron.IpcRendererEvent, ...args: unknown[]) => void
+const nativeListenerMap = new Map<ListenChannel, NativeListener>()
 
 function ensureNativeListener(channel: ListenChannel): void {
   if (nativeListenerMap.has(channel)) return
 
-  const nativeListener: IpcListener = (event, ...args) => {
+  const nativeListener: NativeListener = (_event, ...args) => {
     listenerMap.get(channel)?.forEach((listener) => {
-      listener(event, ...args)
+      listener(undefined, ...args)
     })
   }
 
@@ -190,20 +189,4 @@ const electronAPI = {
   }
 }
 
-const api = {
-  webUtils: webUtils
-}
-
-if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
-    contextBridge.exposeInMainWorld('api', api)
-  } catch (error) {
-    console.error(error)
-  }
-} else {
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
-  // @ts-ignore (define in dts)
-  window.api = api
-}
+contextBridge.exposeInMainWorld('electron', electronAPI)

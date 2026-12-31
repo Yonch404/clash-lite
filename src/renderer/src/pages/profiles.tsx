@@ -13,7 +13,7 @@ import BasePage from '@renderer/components/base/base-page'
 import { toast } from '@renderer/components/base/toast'
 import ProfileItem from '@renderer/components/profiles/profile-item'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
-import { getFilePath, readTextFile } from '@renderer/utils/ipc'
+import { selectProfileFile } from '@renderer/utils/ipc'
 import type { KeyboardEvent } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MdContentPaste, MdUnfoldMore, MdUnfoldLess } from 'react-icons/md'
@@ -119,12 +119,11 @@ const Profiles: React.FC = () => {
     const handleDrop = async (event: DragEvent): Promise<void> => {
       event.preventDefault()
       event.stopPropagation()
-      if (event.dataTransfer?.files) {
+      if (event.dataTransfer?.files.length) {
         const file = event.dataTransfer.files[0]
         if (file.name.endsWith('.yml') || file.name.endsWith('.yaml')) {
           try {
-            const path = window.api.webUtils.getPathForFile(file)
-            const content = await readTextFile(path)
+            const content = await file.text()
             await addProfileItemRef.current({ name: file.name, type: 'local', file: content })
           } catch (e) {
             toast.error(String(e))
@@ -254,12 +253,9 @@ const Profiles: React.FC = () => {
                 onAction={async (key) => {
                   if (key === 'open') {
                     try {
-                      const files = await getFilePath(['yml', 'yaml'])
-                      if (files?.length) {
-                        const content = await readTextFile(files[0])
-                        const fileName = files[0].split('/').pop()?.split('\\').pop()
-                        await addProfileItem({ name: fileName, type: 'local', file: content })
-                      }
+                      const file = await selectProfileFile()
+                      if (file)
+                        await addProfileItem({ name: file.name, type: 'local', file: file.content })
                     } catch (e) {
                       toast.error(String(e))
                     }

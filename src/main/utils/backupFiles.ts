@@ -1,18 +1,11 @@
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
 import AdmZip from 'adm-zip'
+import { safeProfileId } from './profileId'
 import { parse } from './yaml'
 
 const MAX_BYTES = 128 * 1024 * 1024
 const ROOT_FILES = ['config.yaml', 'profile.yaml', 'mihomo.yaml']
-
-export function safeProfileId(id: unknown): id is string {
-  return (
-    typeof id === 'string' &&
-    /^[a-z0-9_-]{1,128}$/i.test(id) &&
-    !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(id)
-  )
-}
 
 export function profileFilename(name: string): boolean {
   return name.endsWith('.yaml') && safeProfileId(name.slice(0, -5))

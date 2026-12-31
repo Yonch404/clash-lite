@@ -52,6 +52,16 @@ async function render(mode, theme) {
   })
   await window.loadFile(resolve('out/renderer/index.html'))
   try {
+    await wc.executeJavaScript(`window.electron.ipcRenderer.on('updateDownloadProgress', (event,data)=>{
+      window.testProgress = event === undefined && data.percent === 51
+    })`)
+    wc.send('updateDownloadProgress', { percent: 51 })
+    for (let index = 0; index < 50; index++) {
+      if (await wc.executeJavaScript('window.testProgress !== undefined')) break
+      await delay(20)
+    }
+    assert.equal(await wc.executeJavaScript('window.testProgress'), true)
+    assert.equal(await wc.executeJavaScript("typeof require === 'undefined' && !window.api"), true)
     for (let i = 0; i < 100; i++) {
       const colors = await wc.executeJavaScript(`(()=>{
         const card=document.querySelector('.sider-card-interactive:not(.sider-card-selected)')

@@ -13,7 +13,7 @@ import windowsTrayIcon from '../../../build/app-icon.ico?asset'
 import linuxTrayIcon from '../../../resources/tray-icon-linux.png?asset'
 import macTrayIcon from '../../../resources/tray-icon@2x.png?asset'
 import { patchMihomoConfig } from '../core/mihomoApi'
-import { mainWindow, showMainWindow, triggerMainWindow } from '../window'
+import { mainWindow, trustedRenderer, showMainWindow, triggerMainWindow } from '../window'
 import { dataDir, logDir, mihomoCoreDir, mihomoWorkDir } from '../utils/dirs'
 import { triggerSysProxy } from '../sys/sysproxy'
 import { syncConfiguredSysProxy } from '../runtime/networkGuard'
@@ -28,7 +28,8 @@ function bindTrayMenuUpdater(): void {
   ipcMain.on('updateTrayMenu', handleUpdateTrayMenu)
 }
 
-function handleUpdateTrayMenu(): void {
+function handleUpdateTrayMenu(event?: Electron.IpcMainEvent): void {
+  if (event && !trustedRenderer(event)) return
   void updateTrayMenu()
 }
 

@@ -7,35 +7,16 @@ import i18next from 'i18next'
 import { dataDir, exePath, mihomoCorePath, profilePath, resourcesDir } from '../utils/dirs'
 import { checkAdminPrivileges } from '../core/admin'
 
-export function getFilePath(
-  ext: string[],
-  title?: string,
-  filterName?: string
-): string[] | undefined {
-  return dialog.showOpenDialogSync({
-    title: title || i18next.t('common.dialog.selectSubscriptionFile'),
-    filters: [{ name: filterName || `${ext} file`, extensions: ext }],
+export async function selectProfileFile(): Promise<{ name: string; content: string } | undefined> {
+  const result = await dialog.showOpenDialog({
+    title: i18next.t('common.dialog.selectSubscriptionFile'),
+    filters: [{ name: 'YAML', extensions: ['yml', 'yaml'] }],
     properties: ['openFile']
   })
-}
-
-export async function readTextFile(filePath: string): Promise<string> {
-  return await readFile(filePath, 'utf8')
-}
-
-export async function readImageFileDataURL(filePath: string): Promise<string> {
-  const ext = path.extname(filePath).toLowerCase()
-  const mimeType =
-    ext === '.jpg' || ext === '.jpeg'
-      ? 'image/jpeg'
-      : ext === '.webp'
-        ? 'image/webp'
-        : ext === '.gif'
-          ? 'image/gif'
-          : 'image/png'
-  const data = await readFile(filePath)
-
-  return `data:${mimeType};base64,${data.toString('base64')}`
+  const file = result.filePaths[0]
+  if (result.canceled || !file) return
+  if (!/\.ya?ml$/i.test(file)) throw new Error('Expected YAML file')
+  return { name: path.basename(file), content: await readFile(file, 'utf8') }
 }
 
 export function openFile(type: 'profile', id: string): void {

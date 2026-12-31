@@ -10,6 +10,7 @@ files:
   - '!images/*'
   - '!scripts/*'
   - '!tests/**/*'
+  - '!dist/**/*'
   - '!extra/*'
   - '!tailwind.config.js'
   - '!postcss.config.js'

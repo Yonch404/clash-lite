@@ -46,16 +46,10 @@ function getBindingName() {
 }
 
 function getResourcesPath() {
-  // 开发环境：优先使用 process.cwd()
+  // Packaged apps must never load native code relative to the caller's working directory.
+  if (process.resourcesPath && !process.defaultApp) return process.resourcesPath
   const cwd = process.cwd()
-  if (existsSync(join(cwd, 'extra', 'sidecar'))) {
-    return cwd
-  }
-  // Electron 打包后的路径
-  if (process.resourcesPath && existsSync(join(process.resourcesPath, 'sidecar'))) {
-    return process.resourcesPath
-  }
-  // 备选：使用 app.getAppPath() (Electron 特有)
+  if (existsSync(join(cwd, 'extra', 'sidecar'))) return cwd
   try {
     const { app } = require('electron')
     const appPath = app.getAppPath()
