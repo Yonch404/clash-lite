@@ -7,6 +7,7 @@ import { calcTraffic } from '../utils/calc'
 import { createLogger } from '../utils/logger'
 import { mihomoWorkConfigPath } from '../utils/dirs'
 import { generateProfile, getRuntimeConfig } from './factory'
+import { coreTraffic } from './updater/traffic'
 import { getMihomoIpcPath } from './manager'
 import { getWindowsControllerEndpoint } from './windowsElevated'
 import { getLinuxControllerEndpoint, shouldUseLinuxElevatedCoreHelper } from './linuxElevated'
@@ -17,6 +18,8 @@ let axiosIns: AxiosInstance | null = null
 let currentEndpointKey: string = ''
 let mihomoTrafficWs: WebSocket | null = null
 let trafficRetry = 10
+let trafficToken = 0
+let memoryToken = 0
 let mihomoMemoryWs: WebSocket | null = null
 let memoryRetry = 10
 let mihomoLogsWs: WebSocket | null = null
@@ -512,23 +515,24 @@ export const mihomoHotReloadConfig = async (): Promise<void> => {
 
 export const startMihomoTraffic = async (): Promise<void> => {
   trafficRetry = MAX_RETRY
-  await mihomoTraffic()
+  await mihomoTraffic(++trafficToken)
 }
 
 export const stopMihomoTraffic = (): void => {
   trafficRetry = 0
+  trafficToken++
+  coreTraffic.reset()
 
   if (mihomoTrafficWs) {
-    mihomoTrafficWs.removeAllListeners()
-    if (mihomoTrafficWs.readyState === WebSocket.OPEN) {
-      mihomoTrafficWs.close()
-    }
+    safelyDisposeWebSocket(mihomoTrafficWs)
     mihomoTrafficWs = null
   }
 }
 
-const mihomoTraffic = async (): Promise<void> => {
+const mihomoTraffic = async (token: number): Promise<void> => {
+  if (token !== trafficToken) return
   const connection = await getMihomoApiConnection()
+  if (token !== trafficToken) return
   const wsUrl = connection.getWsUrl('/traffic')
 
   mihomoApiLogger.info(`Creating traffic WebSocket with URL: ${wsUrl}`)
@@ -539,6 +543,7 @@ const mihomoTraffic = async (): Promise<void> => {
     trafficRetry = MAX_RETRY
     try {
       const json = JSON.parse(data) as IMihomoTrafficInfo
+      coreTraffic.record(json.up, json.down)
       mainWindow?.webContents.send('mihomoTraffic', json)
       if (process.platform !== 'linux') {
         tray?.setToolTip(
@@ -554,9 +559,16 @@ const mihomoTraffic = async (): Promise<void> => {
   }
 
   mihomoTrafficWs.onclose = (): void => {
-    if (trafficRetry) {
+    coreTraffic.reset()
+    if (trafficRetry && token === trafficToken) {
       trafficRetry--
-      setTimeout(mihomoTraffic, 1000)
+      setTimeout(
+        () =>
+          void mihomoTraffic(token).catch((error) =>
+            mihomoApiLogger.warn('Traffic reconnect failed', error)
+          ),
+        1000
+      )
     }
   }
 
@@ -571,23 +583,23 @@ const mihomoTraffic = async (): Promise<void> => {
 
 export const startMihomoMemory = async (): Promise<void> => {
   memoryRetry = MAX_RETRY
-  await mihomoMemory()
+  await mihomoMemory(++memoryToken)
 }
 
 export const stopMihomoMemory = (): void => {
   memoryRetry = 0
+  memoryToken++
 
   if (mihomoMemoryWs) {
-    mihomoMemoryWs.removeAllListeners()
-    if (mihomoMemoryWs.readyState === WebSocket.OPEN) {
-      mihomoMemoryWs.close()
-    }
+    safelyDisposeWebSocket(mihomoMemoryWs)
     mihomoMemoryWs = null
   }
 }
 
-const mihomoMemory = async (): Promise<void> => {
+const mihomoMemory = async (token: number): Promise<void> => {
+  if (token !== memoryToken) return
   const connection = await getMihomoApiConnection()
+  if (token !== memoryToken) return
   const wsUrl = connection.getWsUrl('/memory')
   mihomoMemoryWs = new WebSocket(wsUrl, connection.wsOptions)
 
@@ -602,9 +614,15 @@ const mihomoMemory = async (): Promise<void> => {
   }
 
   mihomoMemoryWs.onclose = (): void => {
-    if (memoryRetry) {
+    if (memoryRetry && token === memoryToken) {
       memoryRetry--
-      setTimeout(mihomoMemory, 1000)
+      setTimeout(
+        () =>
+          void mihomoMemory(token).catch((error) =>
+            mihomoApiLogger.warn('Memory reconnect failed', error)
+          ),
+        1000
+      )
     }
   }
 
