@@ -1,5 +1,6 @@
-import { readdir, readFile, rm, writeFile } from 'fs/promises'
+import { readdir, readFile, rm } from 'fs/promises'
 import path from 'path'
+import { atomicWrite, withConfigLock } from '../utils/configWrite'
 import { appConfigPath, logDir } from '../utils/dirs'
 import { parse, stringify } from '../utils/yaml'
 import { deepMerge } from '../utils/merge'
@@ -7,7 +8,6 @@ import { defaultConfig } from '../utils/template'
 import { normalizeMaxLogFileSizeMB, setGlobalMaxLogFileSizeMB } from '../utils/logFile'
 
 let appConfig: IAppConfig // config.yaml
-let appConfigWriteQueue: Promise<void> = Promise.resolve()
 
 function cloneDefaultConfig(): IAppConfig {
   return JSON.parse(JSON.stringify(defaultConfig)) as IAppConfig
@@ -38,34 +38,33 @@ async function cleanupExpiredLogs(maxLogDays: number): Promise<void> {
 
 export async function getAppConfig(force = false): Promise<IAppConfig> {
   if (force || !appConfig) {
-    appConfigWriteQueue = appConfigWriteQueue.then(async () => {
+    await withConfigLock(async () => {
       const data = await readFile(appConfigPath(), 'utf-8')
       const parsedConfig = parse(data)
       const mergedConfig = deepMerge(cloneDefaultConfig(), parsedConfig || {})
       mergedConfig.maxLogDays = normalizeMaxLogDays(mergedConfig.maxLogDays)
       mergedConfig.maxLogFileSize = normalizeMaxLogFileSizeMB(mergedConfig.maxLogFileSize)
       if (JSON.stringify(mergedConfig) !== JSON.stringify(parsedConfig)) {
-        await writeFile(appConfigPath(), stringify(mergedConfig))
+        await atomicWrite(appConfigPath(), stringify(mergedConfig))
       }
       setGlobalMaxLogFileSizeMB(mergedConfig.maxLogFileSize)
       appConfig = mergedConfig
     })
-    await appConfigWriteQueue
   }
   if (typeof appConfig !== 'object') appConfig = defaultConfig
   return appConfig
 }
 
 export async function patchAppConfig(patch: Partial<IAppConfig>): Promise<void> {
-  appConfigWriteQueue = appConfigWriteQueue.then(async () => {
-    appConfig = deepMerge(appConfig, patch)
-    appConfig.maxLogDays = normalizeMaxLogDays(appConfig.maxLogDays)
-    appConfig.maxLogFileSize = normalizeMaxLogFileSizeMB(appConfig.maxLogFileSize)
-    setGlobalMaxLogFileSizeMB(appConfig.maxLogFileSize)
-    await writeFile(appConfigPath(), stringify(appConfig))
+  await withConfigLock(async () => {
+    const next = deepMerge(structuredClone(await getAppConfig()), patch)
+    next.maxLogDays = normalizeMaxLogDays(next.maxLogDays)
+    next.maxLogFileSize = normalizeMaxLogFileSizeMB(next.maxLogFileSize)
+    await atomicWrite(appConfigPath(), stringify(next))
+    appConfig = next
+    setGlobalMaxLogFileSizeMB(next.maxLogFileSize)
     if (patch.maxLogDays !== undefined) {
       await cleanupExpiredLogs(appConfig.maxLogDays)
     }
   })
-  await appConfigWriteQueue
 }

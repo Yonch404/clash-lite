@@ -1,9 +1,10 @@
-import { copyFile, mkdir, stat, writeFile } from 'fs/promises'
+import { copyFile, mkdir, stat } from 'fs/promises'
 import { existsSync } from 'fs'
 import path from 'path'
 import { getControledMihomoConfig, getProfileConfig, getProfile, getAppConfig } from '../config'
 import { hasUsableMihomoProfile } from '../config/profileAvailability'
 import { mihomoProfileWorkDir, mihomoWorkConfigPath, mihomoWorkDir } from '../utils/dirs'
+import { atomicWrite, withConfigLock } from '../utils/configWrite'
 import { stringify } from '../utils/yaml'
 import { deepMerge } from '../utils/merge'
 import {
@@ -19,6 +20,7 @@ let runtimeConfigStr: string = ''
 let runtimeConfig: IMihomoConfig = {} as IMihomoConfig
 
 interface GenerateProfileOptions {
+  controlledConfig?: Partial<IMihomoConfig>
   profileId?: string
   baseProfile?: IMihomoConfig
   outputPath?: string
@@ -97,6 +99,10 @@ function injectSubscriptionDirectRules(
 export async function generateProfile(
   options: GenerateProfileOptions = {}
 ): Promise<string | undefined> {
+  return options.outputPath ? generate(options) : withConfigLock(() => generate(options))
+}
+
+async function generate(options: GenerateProfileOptions): Promise<string | undefined> {
   // 读取最新的配置
   const profileConfig = await getProfileConfig(true)
   const { current } = profileConfig
@@ -104,7 +110,9 @@ export async function generateProfile(
   const { diffWorkDir = false } = await getAppConfig()
   const baseProfile = options.baseProfile ?? (await getProfile(profileId))
   const profileUsable = hasUsableMihomoProfile(baseProfile)
-  const controlledConfig = pickRuntimeControlledConfig(await getControledMihomoConfig())
+  const controlledConfig = pickRuntimeControlledConfig(
+    options.controlledConfig ?? (await getControledMihomoConfig())
+  )
   const profile = deepMerge(baseProfile, controlledConfig)
 
   profile.tun = {
@@ -121,7 +129,7 @@ export async function generateProfile(
   if (diffWorkDir && options.outputPath === undefined) {
     await prepareProfileWorkDir(profileId)
   }
-  await writeFile(
+  await atomicWrite(
     options.outputPath ??
       (diffWorkDir ? mihomoWorkConfigPath(profileId) : mihomoWorkConfigPath('work')),
     nextRuntimeConfigStr

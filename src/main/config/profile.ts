@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
+import { access, mkdtemp, readFile, rm } from 'fs/promises'
 import { constants, existsSync } from 'fs'
 import { execFile } from 'child_process'
 import { isAbsolute, join, relative, resolve } from 'path'
@@ -7,6 +7,7 @@ import { promisify } from 'util'
 import { app } from 'electron'
 import i18next from 'i18next'
 import * as chromeRequest from '../utils/chromeRequest'
+import { atomicWrite, createQueue, withConfigLock } from '../utils/configWrite'
 import { parse, stringify } from '../utils/yaml'
 import { defaultProfile } from '../utils/template'
 import { mihomoHotReloadConfig } from '../core/mihomoApi'
@@ -28,8 +29,7 @@ const profileLogger = createLogger('Profile')
 const execFilePromise = promisify(execFile)
 
 let profileConfig: IProfileConfig
-let profileConfigWriteQueue: Promise<void> = Promise.resolve()
-let changeProfileQueue: Promise<void> = Promise.resolve()
+const changeProfileQueue = createQueue()
 // 并发去重
 const inflightRemoteFetches = new Map<string, Promise<IProfileItem>>()
 
@@ -85,37 +85,31 @@ async function removeProfileWorkDir(id: string): Promise<void> {
 
 export async function getProfileConfig(force = false): Promise<IProfileConfig> {
   if (force || !profileConfig) {
-    const data = await readFile(profileConfigPath(), 'utf-8')
-    profileConfig = parse(data) || { items: [] }
+    await withConfigLock(async () => {
+      const next = parse<IProfileConfig>(await readFile(profileConfigPath(), 'utf-8'))
+      if (!Array.isArray(next.items)) next.items = []
+      profileConfig = next
+    })
   }
-  if (typeof profileConfig !== 'object') profileConfig = { items: [] }
-  if (!Array.isArray(profileConfig.items)) profileConfig.items = []
-  return JSON.parse(JSON.stringify(profileConfig))
+  return structuredClone(profileConfig)
 }
 
 export async function setProfileConfig(config: IProfileConfig): Promise<void> {
-  profileConfigWriteQueue = profileConfigWriteQueue.then(async () => {
-    profileConfig = config
-    await writeFile(profileConfigPath(), stringify(config), 'utf-8')
+  const next = structuredClone(config)
+  await withConfigLock(async () => {
+    await atomicWrite(profileConfigPath(), stringify(next))
+    profileConfig = next
   })
-  await profileConfigWriteQueue
 }
 
 export async function updateProfileConfig(
   updater: (config: IProfileConfig) => IProfileConfig | Promise<IProfileConfig>
 ): Promise<IProfileConfig> {
-  let result: IProfileConfig | undefined
-  profileConfigWriteQueue = profileConfigWriteQueue.then(async () => {
-    const data = await readFile(profileConfigPath(), 'utf-8')
-    profileConfig = parse(data) || { items: [] }
-    if (typeof profileConfig !== 'object') profileConfig = { items: [] }
-    if (!Array.isArray(profileConfig.items)) profileConfig.items = []
-    profileConfig = await updater(JSON.parse(JSON.stringify(profileConfig)))
-    result = profileConfig
-    await writeFile(profileConfigPath(), stringify(profileConfig), 'utf-8')
+  return withConfigLock(async () => {
+    const next = await updater(await getProfileConfig(true))
+    await setProfileConfig(next)
+    return next
   })
-  await profileConfigWriteQueue
-  return JSON.parse(JSON.stringify(result ?? profileConfig))
 }
 
 export async function getProfileItem(id: string | undefined): Promise<IProfileItem | undefined> {
@@ -127,32 +121,25 @@ export async function getProfileItem(id: string | undefined): Promise<IProfileIt
 
 export async function changeCurrentProfile(id: string): Promise<void> {
   // 使用队列确保 profile 切换串行执行，避免竞态条件
-  let taskError: unknown = null
-  changeProfileQueue = changeProfileQueue
-    .catch(() => {})
-    .then(async () => {
-      const { current } = await getProfileConfig()
-      if (current === id) return
+  await changeProfileQueue(async () => {
+    const { current } = await getProfileConfig()
+    if (current === id) return
 
-      try {
-        await updateProfileConfig((config) => {
-          config.current = id
-          return config
-        })
-        await restartCore()
-      } catch (e) {
-        // 回滚配置
-        await updateProfileConfig((config) => {
-          config.current = current
-          return config
-        })
-        taskError = e
-      }
-    })
-  await changeProfileQueue
-  if (taskError) {
-    throw taskError
-  }
+    try {
+      await updateProfileConfig((config) => {
+        config.current = id
+        return config
+      })
+      await restartCore()
+    } catch (e) {
+      // 回滚配置
+      await updateProfileConfig((config) => {
+        config.current = current
+        return config
+      })
+      throw e
+    }
+  })
 }
 
 export async function updateProfileItem(item: IProfileItem): Promise<void> {
@@ -225,7 +212,7 @@ export async function removeProfileItem(id: string): Promise<void> {
   })
 
   if (existsSync(profilePath(id))) {
-    await rm(profilePath(id))
+    await withConfigLock(() => rm(profilePath(id)))
   }
   if (shouldRestart) {
     await restartCore()
@@ -445,8 +432,11 @@ export async function getProfileStr(id: string | undefined): Promise<string> {
 
 export async function setProfileStr(id: string, content: string): Promise<void> {
   // 读取最新的配置
-  const { current } = await getProfileConfig(true)
-  await writeFile(profilePath(id), content, 'utf-8')
+  const { current } = await withConfigLock(async () => {
+    const config = await getProfileConfig(true)
+    await atomicWrite(profilePath(id), content)
+    return config
+  })
   if (current === id) {
     try {
       await mihomoHotReloadConfig()

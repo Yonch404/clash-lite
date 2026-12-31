@@ -1,5 +1,6 @@
-import { readFile, writeFile } from 'fs/promises'
+import { readFile } from 'fs/promises'
 import { existsSync } from 'fs'
+import { atomicWrite, createQueue, withConfigLock } from '../utils/configWrite'
 import { controledMihomoConfigPath } from '../utils/dirs'
 import { parse, stringify } from '../utils/yaml'
 import { generateProfile } from '../core/factory'
@@ -11,7 +12,7 @@ import { createLogger } from '../utils/logger'
 const controledMihomoLogger = createLogger('ControledMihomo')
 
 let controledMihomoConfig: Partial<IMihomoConfig> // mihomo.yaml
-let controledMihomoWriteQueue: Promise<void> = Promise.resolve()
+const controledMihomoWriteQueue = createQueue()
 
 const CONTROLLED_CONFIG_KEYS: (keyof IMihomoConfig)[] = ['mode', 'mixed-port', 'log-level', 'tun']
 
@@ -59,39 +60,23 @@ function normalizeControledMihomoConfig(config: Partial<IMihomoConfig>): Partial
 
 export async function getControledMihomoConfig(force = false): Promise<Partial<IMihomoConfig>> {
   if (force || !controledMihomoConfig) {
-    if (existsSync(controledMihomoConfigPath())) {
-      const data = await readFile(controledMihomoConfigPath(), 'utf-8')
-      controledMihomoConfig = parse(data) || cloneDefaultControledMihomoConfig()
-    } else {
-      controledMihomoConfig = cloneDefaultControledMihomoConfig()
-      try {
-        await writeFile(controledMihomoConfigPath(), stringify(controledMihomoConfig), 'utf-8')
-      } catch (error) {
-        controledMihomoLogger.error('Failed to create mihomo.yaml file', error)
-      }
-    }
-
-    const mergedConfig = deepMerge(cloneDefaultControledMihomoConfig(), controledMihomoConfig)
-    const normalizedConfig = normalizeControledMihomoConfig(mergedConfig)
-
-    if (JSON.stringify(normalizedConfig) !== JSON.stringify(mergedConfig)) {
-      controledMihomoConfig = normalizedConfig
-      try {
-        await writeFile(controledMihomoConfigPath(), stringify(controledMihomoConfig), 'utf-8')
-      } catch (error) {
-        controledMihomoLogger.error('Failed to update mihomo.yaml file', error)
-      }
-    } else {
-      controledMihomoConfig = normalizedConfig
-    }
+    await withConfigLock(async () => {
+      const file = controledMihomoConfigPath()
+      const parsed = existsSync(file)
+        ? parse<Partial<IMihomoConfig>>(await readFile(file, 'utf-8'))
+        : {}
+      const next = normalizeControledMihomoConfig(
+        deepMerge(cloneDefaultControledMihomoConfig(), parsed)
+      )
+      if (JSON.stringify(next) !== JSON.stringify(parsed)) await atomicWrite(file, stringify(next))
+      controledMihomoConfig = next
+    })
   }
-  if (typeof controledMihomoConfig !== 'object')
-    controledMihomoConfig = cloneDefaultControledMihomoConfig()
   return controledMihomoConfig
 }
 
 export async function patchControledMihomoConfig(patch: Partial<IMihomoConfig>): Promise<void> {
-  controledMihomoWriteQueue = controledMihomoWriteQueue.then(async () => {
+  await controledMihomoWriteQueue(async () => {
     patch = pickControledMihomoConfig(patch)
 
     if (
@@ -101,11 +86,19 @@ export async function patchControledMihomoConfig(patch: Partial<IMihomoConfig>):
       delete patch['mixed-port']
     }
 
-    const currentConfig = controledMihomoConfig ?? (await getControledMihomoConfig())
-    controledMihomoConfig = normalizeControledMihomoConfig(deepMerge(currentConfig, patch))
-
-    await generateProfile()
-    await writeFile(controledMihomoConfigPath(), stringify(controledMihomoConfig), 'utf-8')
+    await withConfigLock(async () => {
+      const previous = await getControledMihomoConfig()
+      const next = normalizeControledMihomoConfig(deepMerge(structuredClone(previous), patch))
+      const file = controledMihomoConfigPath()
+      await atomicWrite(file, stringify(next))
+      try {
+        await generateProfile({ controlledConfig: next })
+        controledMihomoConfig = next
+      } catch (error) {
+        await atomicWrite(file, stringify(previous))
+        throw error
+      }
+    })
 
     // 优先对运行中内核进行热更新，避免无意义重启
     try {
@@ -122,5 +115,4 @@ export async function patchControledMihomoConfig(patch: Partial<IMihomoConfig>):
       )
     }
   })
-  await controledMihomoWriteQueue
 }

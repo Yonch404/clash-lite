@@ -1,4 +1,4 @@
-import { mkdir, writeFile, rm, readdir, cp, stat } from 'fs/promises'
+import { mkdir, rm, readdir, cp, stat } from 'fs/promises'
 import { existsSync } from 'fs'
 import { exec, execFile } from 'child_process'
 import { promisify } from 'util'
@@ -8,6 +8,7 @@ import { startPacServer } from '../resolve/server'
 import { triggerSysProxy } from '../sys/sysproxy'
 import { getAppConfig } from '../config'
 import i18next from '../../shared/i18n'
+import { atomicWrite } from './configWrite'
 import { stringify } from './yaml'
 import {
   defaultConfig,
@@ -122,7 +123,7 @@ async function initConfig(): Promise<void> {
   await Promise.all(
     configs.map(async (config) => {
       if (!existsSync(config.path)) {
-        await writeFile(config.path, stringify(config.content))
+        await atomicWrite(config.path, stringify(config.content))
       }
     })
   )

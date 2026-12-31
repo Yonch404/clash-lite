@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import AdmZip from 'adm-zip'
 import { dialog } from 'electron'
 import i18next from 'i18next'
+import { withConfigLock } from '../utils/configWrite'
 import { profileFilename, restoreBackup } from '../utils/backupFiles'
 import { getAppConfig, getProfileConfig, getControledMihomoConfig } from '../config'
 import { systemLogger } from '../utils/logger'
@@ -67,8 +68,14 @@ export async function importLocalBackup(): Promise<boolean> {
 
   if (!result.canceled && result.filePaths.length > 0) {
     const filePath = result.filePaths[0]
-    await restoreBackup(filePath, dataDir())
-    await Promise.all([getAppConfig(true), getProfileConfig(true), getControledMihomoConfig(true)])
+    await withConfigLock(async () => {
+      await restoreBackup(filePath, dataDir())
+      await Promise.all([
+        getAppConfig(true),
+        getProfileConfig(true),
+        getControledMihomoConfig(true)
+      ])
+    })
     await systemLogger.info(`Local backup imported from: ${filePath}`)
     return true
   }
