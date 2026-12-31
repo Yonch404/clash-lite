@@ -13,7 +13,6 @@ import {
   mihomoProxies,
   mihomoProxyDelay,
   mihomoProxyProviders,
-  mihomoUpgrade,
   mihomoHotReloadConfig,
   mihomoVersion,
   patchMihomoConfig,
@@ -40,7 +39,7 @@ import {
   setProfileConfig,
   hasUsableCurrentProfile
 } from '../config'
-import { isCoreReady, quitWithoutCore, restartCore } from '../core/manager'
+import { upgradeCore, isCoreReady, quitWithoutCore, restartCore } from '../core/manager'
 import { triggerSysProxy } from '../sys/sysproxy'
 import { syncConfiguredSysProxy } from '../runtime/networkGuard'
 import { checkUpdate, downloadAndInstallUpdate } from '../resolve/autoUpdater'
@@ -185,7 +184,7 @@ const asyncHandlers: Record<string, AsyncFn> = {
   mihomoGroupsSnapshot,
   mihomoProxyProviders,
   mihomoChangeProxy,
-  mihomoUpgrade,
+  mihomoUpgrade: () => upgradeCore(),
   mihomoProxyDelay,
   mihomoGroupDelay,
   patchMihomoConfig,

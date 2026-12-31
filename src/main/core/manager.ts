@@ -30,7 +30,9 @@ import {
   stopMihomoLogs,
   stopMihomoMemory,
   startSubscribedMihomoStreams,
-  getAxios
+  getAxios,
+  requestMihomoUpgrade,
+  mihomoVersion
 } from './mihomoApi'
 import { generateProfile } from './factory'
 import {
@@ -75,8 +77,18 @@ let child: ChildProcess | null = null
 let retry = 10
 let coreLaunchMode: 'local' | 'windows-elevated-task' | 'linux-elevated-helper' | null = null
 let coreReady = false
+let activeConfig: CoreConfig | undefined
+let pendingUpgrade: Promise<void> | undefined
+let upgradeController: AbortController | undefined
 type CoreLifecyclePhase =
-  'idle' | 'starting' | 'running' | 'stopping' | 'restarting' | 'detached' | 'shutting-down'
+  | 'idle'
+  | 'starting'
+  | 'updating'
+  | 'running'
+  | 'stopping'
+  | 'restarting'
+  | 'detached'
+  | 'shutting-down'
 let coreLifecyclePhase: CoreLifecyclePhase = 'idle'
 let coreOperationTail: Promise<void> = Promise.resolve()
 let pendingRestart: Promise<void> | null = null
@@ -118,6 +130,7 @@ function cancelQueuedCoreWork(reason: Error): void {
   coreGeneration++
   coreOperationVersion++
   restartAbortController?.abort()
+  upgradeController?.abort()
   cancelActiveStartup?.(reason)
 }
 
@@ -574,6 +587,7 @@ async function startMihomoRuntimeServices(config: CoreConfig, generation: number
   await startSubscribedMihomoStreams()
   ensureCurrentCoreGeneration(generation)
   retry = 10
+  activeConfig = config
   setCoreReady(true)
 }
 
@@ -863,6 +877,7 @@ export function startCore(detached = false, skipStop = false): Promise<Promise<v
 async function stopCoreProcessAndStreams(cancelStartup = true): Promise<void> {
   coreGeneration++
   setCoreReady(false)
+  activeConfig = undefined
 
   if (cancelStartup) {
     cancelActiveStartup?.(new Error('Core startup was cancelled by a stop request'))
@@ -973,6 +988,93 @@ export function restartCore(forceStop = false): Promise<void> {
 
   pendingRestart = operation
   return operation
+}
+
+export function canUpgradeCore(): boolean {
+  return coreReady && coreLifecyclePhase === 'running' && !pendingRestart && !pendingUpgrade
+}
+
+async function awaitChangedVersion(previous: string, signal: AbortSignal): Promise<string> {
+  const deadline = Date.now() + 15000
+  do {
+    await delay(250, undefined, { signal })
+    try {
+      const client = await getAxios()
+      const { version } = await client.get<never, IMihomoVersion>('/version', {
+        timeout: 1000,
+        signal
+      })
+      if (version && version !== previous) return version
+    } catch {
+      // The control socket goes away while Mihomo replaces its process.
+    }
+  } while (Date.now() < deadline)
+  throw new Error('Timed out waiting for the updated Mihomo controller')
+}
+
+async function upgradeRunningCore(
+  config: CoreConfig,
+  operation: number,
+  signal: AbortSignal
+): Promise<void> {
+  const { version } = await mihomoVersion()
+  ensureCurrentCoreOperation(operation)
+  let requestError: unknown
+  try {
+    await requestMihomoUpgrade(signal)
+  } catch (error) {
+    ensureCurrentCoreOperation(operation)
+    // A controller error is definitive. A disconnected transport is not.
+    if (error && typeof error === 'object' && 'message' in error && !('code' in error)) throw error
+    requestError = error
+  }
+
+  try {
+    await awaitChangedVersion(version, signal)
+  } catch (error) {
+    ensureCurrentCoreOperation(operation)
+    if (requestError && (await mihomoVersion().catch(() => null))?.version === version)
+      throw requestError
+    throw error
+  }
+
+  ensureCurrentCoreOperation(operation)
+  setCoreReady(false)
+  stopMihomoTraffic()
+  stopMihomoConnections()
+  stopMihomoLogs()
+  stopMihomoMemory()
+  await startMihomoRuntimeServices(config, ++coreGeneration)
+  mainWindow?.webContents.send('groupsUpdated')
+}
+
+export function upgradeCore(): Promise<void> {
+  ensureNotShuttingDown()
+  if (pendingUpgrade) return pendingUpgrade
+  const operation = coreOperationVersion
+  const controller = new AbortController()
+  upgradeController = controller
+  const pending = runCoreOperation(async () => {
+    ensureCurrentCoreOperation(operation)
+    if (!activeConfig || !coreReady || coreLifecyclePhase !== 'running') {
+      throw new Error('Mihomo is not running')
+    }
+    setCoreLifecyclePhase('updating')
+    try {
+      await upgradeRunningCore(activeConfig, operation, controller.signal)
+    } finally {
+      if (coreLifecyclePhaseIsUpdating()) setCoreLifecyclePhase(coreReady ? 'running' : 'idle')
+    }
+  }).finally(() => {
+    if (pendingUpgrade === pending) pendingUpgrade = undefined
+    if (upgradeController === controller) upgradeController = undefined
+  })
+  pendingUpgrade = pending
+  return pending
+}
+
+function coreLifecyclePhaseIsUpdating(): boolean {
+  return coreLifecyclePhase === 'updating'
 }
 
 // 保持核心运行

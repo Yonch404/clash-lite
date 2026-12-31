@@ -24,7 +24,7 @@ mockMain({
   '../utils/init': stubs('ensureRuntimeFiles safeShowErrorBox'),
   '../../shared/i18n': { default: {} },
   './mihomoApi': stubs(
-    'startMihomoTraffic startMihomoMemory stopMihomoConnections stopMihomoTraffic stopMihomoLogs stopMihomoMemory startSubscribedMihomoStreams getAxios'
+    'startMihomoTraffic startMihomoMemory stopMihomoConnections stopMihomoTraffic stopMihomoLogs stopMihomoMemory startSubscribedMihomoStreams getAxios mihomoVersion requestMihomoUpgrade'
   ),
   './factory': { generateProfile: assert.fail },
   './permissions': stubs(

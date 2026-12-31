@@ -1,6 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios'
 import WebSocket from 'ws'
-import i18next from '../../shared/i18n'
 import { getAppConfig, getControledMihomoConfig, hasUsableCurrentProfile } from '../config'
 import { mainWindow } from '../window'
 import { tray } from '../resolve/tray'
@@ -11,7 +10,6 @@ import { generateProfile, getRuntimeConfig } from './factory'
 import { getMihomoIpcPath } from './manager'
 import { getWindowsControllerEndpoint } from './windowsElevated'
 import { getLinuxControllerEndpoint, shouldUseLinuxElevatedCoreHelper } from './linuxElevated'
-import { ensureTunCorePrivilege } from './permissions'
 
 const mihomoApiLogger = createLogger('MihomoApi')
 
@@ -491,25 +489,10 @@ export const mihomoGroupDelay = async (group: string, url?: string): Promise<IMi
   })
 }
 
-export const mihomoUpgrade = async (): Promise<void> => {
+// Only the lifecycle manager may issue a native upgrade. An HTTP 200 precedes the exec.
+export async function requestMihomoUpgrade(signal: AbortSignal): Promise<void> {
   const instance = await getAxios()
-  await instance.post('/upgrade?channel=release', undefined, { timeout: 120000 })
-
-  const [{ tun }, profileUsable] = await Promise.all([
-    getControledMihomoConfig(),
-    hasUsableCurrentProfile()
-  ])
-  if (
-    process.platform === 'linux' &&
-    profileUsable &&
-    (tun?.enable ?? true) &&
-    !shouldUseLinuxElevatedCoreHelper()
-  ) {
-    const hasPrivilege = await ensureTunCorePrivilege({ prompt: true })
-    if (!hasPrivilege) {
-      throw new Error(i18next.t('tun.permissions.reauthorizeCancelled'))
-    }
-  }
+  await instance.post('/upgrade?channel=release', undefined, { timeout: 120000, signal })
 }
 
 export const mihomoHotReloadConfig = async (): Promise<void> => {
