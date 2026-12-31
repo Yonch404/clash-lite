@@ -9,6 +9,7 @@ files:
   - '!aur/*'
   - '!images/*'
   - '!scripts/*'
+  - '!tests/**/*'
   - '!extra/*'
   - '!tailwind.config.js'
   - '!postcss.config.js'

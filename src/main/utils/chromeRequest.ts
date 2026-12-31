@@ -443,7 +443,7 @@ async function performHttpsViaHttpProxy(
     method: options.method,
     path: getRequestPath(target),
     headers: buildRequestHeaders(target, options.headers),
-    agent: false,
+    // Setting agent to false would bypass createConnection and open a new socket.
     createConnection: () => socket
   }
 
@@ -471,7 +471,7 @@ async function performLatencyHttpsViaHttpProxy(
     method: 'HEAD',
     path: getRequestPath(target),
     headers: buildRequestHeaders(target),
-    agent: false,
+    // Setting agent to false would bypass createConnection and open a new socket.
     createConnection: () => socket
   }
 
@@ -546,6 +546,7 @@ function createProxyTlsSocket(
 
       tlsSocket = tls.connect({
         socket,
+        host: target.hostname,
         servername: getServername(target),
         ca,
         rejectUnauthorized: true
