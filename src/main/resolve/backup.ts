@@ -1,8 +1,11 @@
-import { existsSync } from 'fs'
+import { existsSync, lstatSync, readdirSync } from 'fs'
+import { join } from 'path'
 import dayjs from 'dayjs'
 import AdmZip from 'adm-zip'
 import { dialog } from 'electron'
 import i18next from 'i18next'
+import { profileFilename, restoreBackup } from '../utils/backupFiles'
+import { getAppConfig, getProfileConfig, getControledMihomoConfig } from '../config'
 import { systemLogger } from '../utils/logger'
 import {
   appConfigPath,
@@ -16,20 +19,17 @@ function createBackupZip(): AdmZip {
   const zip = new AdmZip()
 
   const files = [appConfigPath(), controledMihomoConfigPath(), profileConfigPath()]
-  const folders = [{ path: profilesDir(), name: 'profiles' }]
-
   for (const file of files) {
-    if (existsSync(file)) {
-      zip.addLocalFile(file)
+    if (!lstatSync(file).isFile()) throw new Error('Invalid backup source')
+    zip.addLocalFile(file)
+  }
+  const dir = profilesDir()
+  if (existsSync(dir) && lstatSync(dir).isDirectory()) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile() && profileFilename(entry.name))
+        zip.addLocalFile(join(dir, entry.name), 'profiles')
     }
   }
-
-  for (const { path, name } of folders) {
-    if (existsSync(path)) {
-      zip.addLocalFolder(path, name)
-    }
-  }
-
   return zip
 }
 
@@ -67,8 +67,8 @@ export async function importLocalBackup(): Promise<boolean> {
 
   if (!result.canceled && result.filePaths.length > 0) {
     const filePath = result.filePaths[0]
-    const zip = new AdmZip(filePath)
-    zip.extractAllTo(dataDir(), true)
+    await restoreBackup(filePath, dataDir())
+    await Promise.all([getAppConfig(true), getProfileConfig(true), getControledMihomoConfig(true)])
     await systemLogger.info(`Local backup imported from: ${filePath}`)
     return true
   }
