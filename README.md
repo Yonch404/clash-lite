@@ -30,8 +30,16 @@ https://github.com/Yonch404/clash-lite
 Install dependencies:
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
+pnpm run resources
 ```
+
+Use Node.js 24 and pnpm 11. Installation only sets up dependencies and Git hooks.
+Before developing or packaging, run `pnpm run resources` for the host architecture or
+`pnpm run resources --arm64` / `--x64` for a different target. This replaces the generated
+`extra/files` and `extra/sidecar` directories. SHA-256 verified downloads are cached in
+`node_modules/.cache/clash-lite`. The Geo databases use the latest release digests.
+The bundled Chrome CA file is a data file only. No secondary proxy core is installed.
 
 Run static checks:
 
