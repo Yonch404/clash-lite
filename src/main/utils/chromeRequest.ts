@@ -21,6 +21,8 @@ export interface RequestOptions {
     | false
   timeout?: number
   responseType?: 'text' | 'json' | 'arraybuffer'
+  httpsOnly?: boolean
+  saveResponse?: (stream: http.IncomingMessage) => Promise<void>
   followRedirect?: boolean
   maxRedirects?: number
   onProgress?: (loaded: number, total: number) => void
@@ -211,6 +213,7 @@ async function requestWithRedirects<T>(
     maxRedirects = 20,
     method = 'GET'
   } = options
+  if (options.httpsOnly && new URL(url).protocol !== 'https:') throw new Error('HTTPS required')
   const raw = await performRequest(url, { ...options, method })
   const location = raw.headers.location
 
@@ -598,7 +601,10 @@ function sendRequest(
 
     try {
       req = createRequest((res) => {
-        collectResponse(res, options.onProgress)
+        const body = options.saveResponse
+          ? streamResponse(res, options.saveResponse, options.onProgress)
+          : collectResponse(res, options.onProgress)
+        body
           .then((data) => {
             succeed({
               data,
@@ -687,6 +693,22 @@ function sendLatencyRequest(
     req.once('error', (error) => fail(error))
     req.end()
   })
+}
+
+async function streamResponse(
+  res: http.IncomingMessage,
+  save: NonNullable<RequestOptions['saveResponse']>,
+  progress: RequestOptions['onProgress']
+): Promise<Buffer> {
+  if (res.statusCode === 200) {
+    const total = Number(res.headers['content-length'])
+    let loaded = 0
+    if (total > 0 && progress) res.on('data', (chunk) => progress((loaded += chunk.length), total))
+    await save(res)
+  } else {
+    res.destroy()
+  }
+  return Buffer.alloc(0)
 }
 
 function collectResponse(

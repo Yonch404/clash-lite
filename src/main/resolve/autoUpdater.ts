@@ -1,9 +1,9 @@
-import { copyFile, rm, writeFile } from 'fs/promises'
+import { copyFile } from 'fs/promises'
 import path from 'path'
-import { existsSync } from 'fs'
-import { exec, spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import { promisify } from 'util'
-import { createHash } from 'crypto'
+import { once } from 'events'
+import { validateVersion, verifiedUpdate } from '../utils/updateFile'
 import { app, shell } from 'electron'
 import i18next from 'i18next'
 import { mainWindow } from '../window'
@@ -59,7 +59,7 @@ async function fetchLatestFromYml(): Promise<IAppVersion> {
   }
 
   return {
-    version: latest.version,
+    version: validateVersion(latest.version),
     changelog: typeof latest.changelog === 'string' ? latest.changelog : ''
   }
 }
@@ -78,7 +78,7 @@ async function fetchLatestFromReleaseApi(): Promise<IAppVersion> {
   }
 
   return {
-    version: version.replace(/^v/, ''),
+    version: validateVersion(version.replace(/^v/, '')),
     changelog: latest.body || ''
   }
 }
@@ -92,7 +92,7 @@ async function getUpdateResource<T>(
 
   for (const proxy of proxies) {
     try {
-      const res = await chromeRequest.get<T>(url, { ...options, proxy })
+      const res = await chromeRequest.get<T>(url, { ...options, proxy, httpsOnly: true })
       ensureSuccessStatus(res)
       return res
     } catch (error) {
@@ -148,7 +148,16 @@ function compareVersions(a: string, b: string): number {
   return 0
 }
 
-export async function downloadAndInstallUpdate(version: string): Promise<void> {
+let pendingUpdate: Promise<void> | undefined
+
+export function downloadAndInstallUpdate(version: string): Promise<void> {
+  return (pendingUpdate ??= installUpdate(version).finally(() => {
+    pendingUpdate = undefined
+  }))
+}
+
+async function installUpdate(version: string): Promise<void> {
+  validateVersion(version)
   const githubBase = `https://github.com/${UPDATE_REPO}/releases/download/v${version}/`
   const fileMap = {
     'win32-x64': `clash-lite-windows-${version}-x64-setup.exe`,
@@ -161,94 +170,106 @@ export async function downloadAndInstallUpdate(version: string): Promise<void> {
   if (isPortable()) {
     file = file.replace('-setup.exe', '-portable.7z')
   }
-  try {
-    if (!existsSync(path.join(dataDir(), file))) {
-      const sha256Res = await getUpdateResource<string>(`${githubBase}${file}.sha256`, {
-        headers: getUpdateHeaders('text/plain, */*'),
-        responseType: 'text'
-      })
-      const expectedHash = (sha256Res.data as string).trim().split(/\s+/)[0]
-      const res = await getUpdateResource<Buffer>(`${githubBase}${file}`, {
-        responseType: 'arraybuffer',
+  const target = path.join(dataDir(), file)
+  const checksum = await getUpdateResource<string>(githubBase + file + '.sha256', {
+    headers: getUpdateHeaders('text/plain, */*'),
+    responseType: 'text',
+    timeout: UPDATE_REQUEST_TIMEOUT
+  })
+  await verifiedUpdate(
+    target,
+    checksum.data,
+    async (saveResponse) => {
+      let lastPercent = -1
+      await getUpdateResource(githubBase + file, {
         timeout: 0,
+        saveResponse,
         headers: getUpdateHeaders('application/octet-stream, */*'),
-        onProgress: (loaded: number, total: number) => {
-          mainWindow?.webContents.send('updateDownloadProgress', {
-            status: 'downloading',
-            percent: Math.round((loaded / total) * 100)
-          })
+        onProgress(loaded, total) {
+          const percent = Math.round((loaded / total) * 100)
+          if (percent === lastPercent) return
+          lastPercent = percent
+          mainWindow?.webContents.send('updateDownloadProgress', { status: 'downloading', percent })
         }
       })
-      mainWindow?.webContents.send('updateDownloadProgress', { status: 'verifying' })
-      const fileBuffer = Buffer.from(res.data)
-      const actualHash = createHash('sha256').update(fileBuffer).digest('hex')
-      if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
-        throw new Error(`File integrity check failed: expected ${expectedHash}, got ${actualHash}`)
+    },
+    () => mainWindow?.webContents.send('updateDownloadProgress', { status: 'verifying' })
+  )
+  if (file.endsWith('.exe')) {
+    try {
+      const installerPath = path.join(dataDir(), file)
+      const isAdmin = await checkAdminPrivileges()
+
+      if (isAdmin) {
+        await appLogger.info('Running installer with existing admin privileges')
+        const child = spawn(installerPath, ['/S', '--force-run'], {
+          detached: true,
+          stdio: 'ignore'
+        })
+        await once(child, 'spawn')
+        child.unref()
+      } else {
+        // 提升权限安装
+        await promisify(execFile)(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            "$ErrorActionPreference = 'Stop'\nStart-Process -FilePath $env:LITE_SETUP -ArgumentList '/S','--force-run' -Verb RunAs -WindowStyle Hidden"
+          ],
+          { windowsHide: true, env: { ...process.env, LITE_SETUP: installerPath } }
+        )
+
+        await appLogger.info('Installer started successfully with elevation')
       }
-      await writeFile(path.join(dataDir(), file), fileBuffer)
-    }
-    if (file.endsWith('.exe')) {
+    } catch (installerError) {
+      await appLogger.error('Failed to start installer, trying fallback', installerError)
+
+      // Fallback: 尝试使用 shell.openPath 打开安装包
       try {
-        const installerPath = path.join(dataDir(), file)
-        const isAdmin = await checkAdminPrivileges()
-
-        if (isAdmin) {
-          await appLogger.info('Running installer with existing admin privileges')
-          spawn(installerPath, ['/S', '--force-run'], {
-            detached: true,
-            stdio: 'ignore'
-          }).unref()
-        } else {
-          // 提升权限安装
-          const escapedPath = installerPath.replace(/'/g, "''")
-          const args = ['/S', '--force-run']
-          const argsString = args.map((arg) => arg.replace(/'/g, "''")).join("', '")
-
-          const command = `powershell  -NoProfile -Command "Start-Process -FilePath '${escapedPath}' -ArgumentList '${argsString}' -Verb RunAs -WindowStyle Hidden"`
-
-          await appLogger.info('Starting installer with elevated privileges')
-
-          const execPromise = promisify(exec)
-          await execPromise(command, { windowsHide: true })
-
-          await appLogger.info('Installer started successfully with elevation')
-        }
-      } catch (installerError) {
-        await appLogger.error('Failed to start installer, trying fallback', installerError)
-
-        // Fallback: 尝试使用 shell.openPath 打开安装包
-        try {
-          await shell.openPath(path.join(dataDir(), file))
-          await appLogger.info('Opened installer with shell.openPath as fallback')
-        } catch (fallbackError) {
-          await appLogger.error('Fallback method also failed', fallbackError)
-          const installerErrorMessage =
-            installerError instanceof Error ? installerError.message : String(installerError)
-          const fallbackErrorMessage =
-            fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
-          throw new Error(
-            `Failed to execute installer: ${installerErrorMessage}. Fallback also failed: ${fallbackErrorMessage}`
-          )
-        }
+        const error = await shell.openPath(target)
+        if (error) throw new Error(error)
+        await appLogger.info('Opened installer with shell.openPath as fallback')
+      } catch (fallbackError) {
+        await appLogger.error('Fallback method also failed', fallbackError)
+        const installerErrorMessage =
+          installerError instanceof Error ? installerError.message : String(installerError)
+        const fallbackErrorMessage =
+          fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
+        throw new Error(
+          `Failed to execute installer: ${installerErrorMessage}. Fallback also failed: ${fallbackErrorMessage}`
+        )
       }
     }
-    if (file.endsWith('.7z')) {
-      await copyFile(path.join(resourcesFilesDir(), '7za.exe'), path.join(dataDir(), '7za.exe'))
-      spawn(
-        'cmd',
-        [
-          '/C',
-          `"timeout /t 2 /nobreak >nul && "${path.join(dataDir(), '7za.exe')}" x -o"${exeDir()}" -y "${path.join(dataDir(), file)}" & start "" "${exePath()}""`
-        ],
-        {
-          shell: true,
-          detached: true
+  }
+  if (file.endsWith('.7z')) {
+    await copyFile(path.join(resourcesFilesDir(), '7za.exe'), path.join(dataDir(), '7za.exe'))
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue
+        & $env:LITE_TOOL x ("-o" + $env:LITE_DIR) -y $env:LITE_PACKAGE
+        if ($LASTEXITCODE -eq 0) { Start-Process -FilePath $env:LITE_EXE }`
+      ],
+      {
+        windowsHide: true,
+        detached: true,
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          LITE_TOOL: path.join(dataDir(), '7za.exe'),
+          LITE_DIR: exeDir(),
+          LITE_PACKAGE: target,
+          LITE_EXE: exePath()
         }
-      ).unref()
-      app.quit()
-    }
-  } catch (e) {
-    rm(path.join(dataDir(), file))
-    throw e
+      }
+    )
+    await once(child, 'spawn')
+    child.unref()
+    app.quit()
   }
 }
