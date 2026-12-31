@@ -4,7 +4,6 @@ import { calcTraffic } from '@renderer/utils/calc'
 import { mihomoVersion, restartCore } from '@renderer/utils/ipc'
 import React, { useEffect, useState } from 'react'
 import { IoMdRefresh } from 'react-icons/io'
-import PubSub from 'pubsub-js'
 import useSWR from 'swr'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { LuCpu } from 'react-icons/lu'
@@ -32,9 +31,10 @@ const MihomoCoreCard: React.FC<Props> = (props) => {
     coreVersion.length > 34 ? '0.625rem' : coreVersion.length > 26 ? '0.72rem' : '1rem'
 
   useEffect(() => {
-    const token = PubSub.subscribe('mihomo-core-changed', () => {
-      mutate()
-    })
+    const onStart = (): void => {
+      void mutate()
+    }
+    window.electron.ipcRenderer.on('core-started', onStart)
 
     const handler = (_e: unknown, ...args: unknown[]): void => {
       const info = args[0] as IMihomoMemoryInfo
@@ -44,7 +44,7 @@ const MihomoCoreCard: React.FC<Props> = (props) => {
     window.electron.ipcRenderer.on('mihomoMemory', handler)
 
     return (): void => {
-      PubSub.unsubscribe(token)
+      window.electron.ipcRenderer.removeListener('core-started', onStart)
       window.electron.ipcRenderer.removeListener('mihomoMemory', handler)
     }
   }, [mutate])

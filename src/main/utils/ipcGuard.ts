@@ -31,6 +31,10 @@ function checkProfile(item: Partial<IProfileItem>, allowNew = false): void {
 export function checkArguments(channel: string, args: unknown[]): void {
   const [value, second] = args
   switch (channel) {
+    case 'coreUpdateStatus':
+    case 'mihomoUpgrade':
+      if (args.length) throw new Error('Unexpected update arguments')
+      break
     case 'openFile':
       if (value !== 'profile' || !safeProfileId(second)) throw new Error('Invalid profile file')
       break

@@ -39,7 +39,7 @@ import {
   setProfileConfig,
   hasUsableCurrentProfile
 } from '../config'
-import { manualCoreUpgrade } from '../core/updater'
+import { coreUpdateStatus, manualCoreUpgrade } from '../core/updater'
 import { isCoreReady, quitWithoutCore, restartCore } from '../core/manager'
 import { triggerSysProxy } from '../sys/sysproxy'
 import { syncConfiguredSysProxy } from '../runtime/networkGuard'
@@ -185,6 +185,7 @@ const asyncHandlers: Record<string, AsyncFn> = {
   mihomoGroupsSnapshot,
   mihomoProxyProviders,
   mihomoChangeProxy,
+  coreUpdateStatus,
   mihomoUpgrade: manualCoreUpgrade,
   mihomoProxyDelay,
   mihomoGroupDelay,

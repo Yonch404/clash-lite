@@ -24,6 +24,7 @@ interface IpcApi {
   mihomoGroupsSnapshot: (groups?: string[], force?: boolean) => Promise<IMihomoGroupsSnapshot>
   mihomoProxyProviders: () => Promise<IMihomoProxyProviders>
   mihomoChangeProxy: (group: string, proxy: string) => Promise<IMihomoProxy>
+  coreUpdateStatus: () => Promise<ICoreUpdateStatus>
   mihomoUpgrade: () => Promise<void>
   mihomoProxyDelay: (proxy: string, url?: string, provider?: string) => Promise<IMihomoDelay>
   mihomoGroupDelay: (group: string, url?: string) => Promise<IMihomoGroupDelay>
@@ -121,6 +122,7 @@ export const {
   mihomoGroupsSnapshot,
   mihomoProxyProviders,
   mihomoChangeProxy,
+  coreUpdateStatus,
   mihomoUpgrade,
   mihomoProxyDelay,
   mihomoGroupDelay,

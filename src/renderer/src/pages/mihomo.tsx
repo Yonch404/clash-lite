@@ -5,9 +5,8 @@ import SettingItem from '@renderer/components/base/base-setting-item'
 import { toast } from '@renderer/components/base/toast'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
-import { mihomoUpgrade, mihomoVersion } from '@renderer/utils/ipc'
-import PubSub from 'pubsub-js'
-import React, { useMemo, useState } from 'react'
+import { coreUpdateStatus, mihomoUpgrade, mihomoVersion } from '@renderer/utils/ipc'
+import React, { useEffect, useMemo, useState } from 'react'
 import { IoMdCloudDownload } from 'react-icons/io'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -17,7 +16,18 @@ const DEFAULT_LOG_RETENTION_DAYS = [1, 3, 7, 14, 30]
 
 const Mihomo: React.FC = () => {
   const { t } = useTranslation()
-  const [upgrading, setUpgrading] = useState(false)
+  const [requested, setRequested] = useState(false)
+  const { data: status, mutate: updateStatus } = useSWR('coreUpdateStatus', coreUpdateStatus)
+  const installing = status?.phase === 'installing'
+  const upgrading = requested || installing || status?.phase === 'checking'
+  const pending = status?.pendingVersion
+  useEffect(() => {
+    const onStatus = (_event: unknown, ...args: unknown[]): void => {
+      void updateStatus(args[0] as ICoreUpdateStatus, { revalidate: false })
+    }
+    window.electron.ipcRenderer.on('core-update-status', onStatus)
+    return (): void => window.electron.ipcRenderer.removeListener('core-update-status', onStatus)
+  }, [updateStatus])
   const { appConfig, patchAppConfig } = useAppConfig()
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
   const { data: mihomoCoreVersion, mutate: mutateMihomoCoreVersion } = useSWR(
@@ -34,7 +44,7 @@ const Mihomo: React.FC = () => {
   return (
     <BasePage title={t('mihomo.title')}>
       <SettingCard>
-        <SettingItem title="Mihomo" divider>
+        <SettingItem title="Mihomo">
           <div className="flex items-center gap-3">
             <span className="text-foreground-500 text-sm">{mihomoCoreVersion?.version || '-'}</span>
             <Button
@@ -44,12 +54,9 @@ const Mihomo: React.FC = () => {
               startContent={!upgrading && <IoMdCloudDownload className="text-lg" />}
               onPress={async () => {
                 try {
-                  setUpgrading(true)
+                  setRequested(true)
                   await mihomoUpgrade()
                   void mutateMihomoCoreVersion()
-                  setTimeout(() => {
-                    PubSub.publish('mihomo-core-changed')
-                  }, 2000)
                   new Notification(t('mihomo.coreUpgradeSuccess'))
                 } catch (e) {
                   if (typeof e === 'string' && e.includes('already using latest version')) {
@@ -58,14 +65,30 @@ const Mihomo: React.FC = () => {
                     toast.error(String(e))
                   }
                 } finally {
-                  setUpgrading(false)
+                  setRequested(false)
                 }
               }}
             >
-              {t('mihomo.upgradeCore')}
+              {installing
+                ? t('mihomo.installing')
+                : upgrading
+                  ? t('mihomo.checking')
+                  : pending
+                    ? t('mihomo.upgradeCore')
+                    : t('mihomo.checkCore')}
             </Button>
           </div>
         </SettingItem>
+        <p
+          role="status"
+          className="mt-1 pb-2 mb-2 text-xs text-foreground-500 border-b border-divider"
+        >
+          {status?.needsPermission
+            ? t('mihomo.updatePermission')
+            : pending
+              ? t('mihomo.pendingUpdate', { version: pending })
+              : t('mihomo.automaticUpdate')}
+        </p>
         <SettingItem title={t('mihomo.logLevel')} divider>
           <Select
             classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}

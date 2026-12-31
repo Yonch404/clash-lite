@@ -13,6 +13,7 @@ const validInvokeChannels = [
   'mihomoProxyProviders',
   'mihomoChangeProxy',
   'mihomoUpgrade',
+  'coreUpdateStatus',
   'mihomoProxyDelay',
   'mihomoGroupDelay',
   'patchMihomoConfig',
@@ -103,6 +104,7 @@ const validListenChannels = [
   'profileConfigUpdated',
   'groupsUpdated',
   'core-started',
+  'core-update-status',
   'updateDownloadProgress'
 ] as const
 
